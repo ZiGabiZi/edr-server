@@ -58,12 +58,27 @@ AUTH_DOC_RELATIVE_PATH = Path("contracts") / "AUTH.md"
 # rulare — produce două repo-uri care raportează cifre sub definiții diferite.
 METRICS_DOC_RELATIVE_PATH = Path("contracts") / "METRICS.md"
 
+# Specificația corpusului. Spunea din 31 august că se verifică la fel ca
+# AUTH.md, dar nu era în listă: cele două exemplare au rămas identice doar pentru
+# că nu le-a schimbat nimeni separat. Corpusul e instrumentul măsurătorii, deci o
+# divergență ar însemna două repo-uri care descriu alt corpus sub aceleași cifre.
+CORPUS_DOC_RELATIVE_PATH = Path("contracts") / "CORPUS.md"
+
+# Regulile protocolului de divulgare progresivă, din Etapa 3: treptele, motorul,
+# mașina de stări și canalul de escaladare. Agentul și serverul implementează
+# fiecare jumătatea lor din aceeași regulă (de exemplu cine refuză o cerere și cu
+# ce `outcome`), deci un exemplar editat pe o singură parte ar produce două
+# protocoale care se cred unul.
+PROTOCOL_DOC_RELATIVE_PATH = Path("contracts") / "PROTOCOL.md"
+
 # Toate documentele care trebuie să fie identice în cele două repo-uri. Lista e
-# aici, nu un test scris de mână pentru fiecare, ca al patrulea document să fie
+# aici, nu un test scris de mână pentru fiecare, ca un document nou să fie
 # apărat prin adăugarea unei linii, nu prin amintirea unei convenții.
 SHARED_DOCUMENTS = {
     "AUTH.md": AUTH_DOC_RELATIVE_PATH,
+    "CORPUS.md": CORPUS_DOC_RELATIVE_PATH,
     "METRICS.md": METRICS_DOC_RELATIVE_PATH,
+    "PROTOCOL.md": PROTOCOL_DOC_RELATIVE_PATH,
 }
 
 # Repo-ul pereche și variabila care îi suprascrie locația. Convenția implicită

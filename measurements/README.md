@@ -1,0 +1,41 @@
+# Pre-înregistrările măsurătorilor
+
+Un fișier pe rulare, **comis și împins înainte** de deschiderea etichetei
+rulării (`METRICS.md` §9) sau, pentru oracol, înaintea oricărei rulări de
+protocol (`PROTOCOL.md` §3.6). Data și conținutul commit-ului public sunt
+dovada că predicțiile și condițiile au fost scrise înaintea rezultatelor.
+
+De ce aici: `edr-journal` e înghețat din noiembrie 2026, iar notele private nu
+au o dată pe care s-o poată verifica altcineva. Fișa completă, cu discuția și
+rezultatele, poate rămâne în altă parte; aici stă partea care trebuie să fie
+publică înainte de rulare.
+
+## Numele fișierului
+
+`<eticheta-rulării>.md`, de exemplu `masuratoare-4-oracol.md`. Eticheta e și
+numele rulării pe server, deci cine o dă serverului primește exact cifrele
+pre-înregistrate aici.
+
+## Ce conține
+
+| Secțiunea | Ce se scrie |
+|---|---|
+| ce se măsoară | metricile, cu trimiterea la `METRICS.md` |
+| condițiile | commit-urile din `edr-agent` și `edr-server`, contractul de fir, configurația care diferă de exemplu, endpoint-urile și ordinea lor |
+| corpusul | amprenta de compoziție, SHA-256 al manifestului |
+| instantaneele | amprenta depozitului de reputație; pentru protocol, versiunea motorului și amprenta rulesetului |
+| politica | eticheta politicii benzii, `α`, plafonul de divulgare (`PROTOCOL.md` §4–§5) |
+| predicțiile | cifrele așteptate, cu felul în care au fost calculate |
+| abaterile | ce diferă de plan, declarat înainte |
+| oprirea | criteriile la care rularea se oprește și nu se continuă sub aceeași etichetă |
+
+Rezultatele **nu** se adaugă în fișierul acesta după rulare. Un fișier de
+rezultate separat, `<eticheta-rulării>-rezultate.md`, trimite la el, ca istoricul
+din git să arate limpede ce a fost scris înainte și ce după.
+
+## Oracolul
+
+Pre-înregistrarea oracolului e un fișier propriu, înaintea primei rulări de
+protocol: versiunea motorului, amprenta rulesetului, pragul `θ`, lista
+indicatorilor cu ponderile și dovezile lor, iar ca anexă verdictul pe fiecare
+amprentă din manifest.
