@@ -10,5 +10,23 @@ pydantic_core==2.46.4
 python-multipart==0.0.29
 starlette==1.1.0
 typing-inspection==0.4.2
-typing_extensions==4.15.0
+# 4.16.0, nu 4.15.0: aceeași versiune ca pe agent, cerută de pdp/ prin signify.
+typing_extensions==4.16.0
 uvicorn==0.48.0
+
+# pdp/, extractorul T1 comun cu edr-agent. Aceleasi versiuni ca pe agent:
+# vectorul si semnatura trebuie sa iasa identic pe ambele.
+pefile==2024.8.26
+olefile==0.47
+signify[msi]==0.9.3
+# Lista de certificate de incredere, inghetata la ultimul release dinaintea
+# corpusului (31 august 2026); e o data, nu cod.
+mscerts==2026.8.28
+
+# Tranzitive ale lui signify
+asn1crypto==1.5.1
+certvalidator==0.11.1
+# oscrypto la commit, nu 1.3.0 de pe PyPI: 1.3.0 nu recunoaste OpenSSL 3.0.13
+# de pe VM. Pachetul construit se numeste tot 1.3.0, deci se fixeaza dupa
+# sursa, cu amprenta arhivei verificata de pip.
+oscrypto @ https://github.com/wbond/oscrypto/archive/76bfdcb7285d856c44f8d0fbafe0ecca1c6d2f8b.zip#sha256=0487384201929932548ad3da31fd65f12de1df86288aa50533b7efd96ae76b53
