@@ -1,22 +1,86 @@
 # edr-server
 
-Backend-ul care primește ce trimit agenții, decide **cui are voie să creadă**, și
+Backend-ul care primește ce trimit agenții, decide **cui are voie să creadă** și
 măsoară **cât a costat** observarea.
+
+Un EDR obișnuit are de ales între două extreme: urcă fișierele pe server, cu
+tot ce conțin, sau primește doar amprente și nu vede nimic din ce nu cunoaște
+deja. Proiectul acesta propune o cale la mijloc, **divulgarea progresivă**:
+endpoint-ul trimite întâi amprenta, iar serverul cere mai mult despre un fișier
+doar când nu poate decide și doar cât îi trebuie ca să ajungă la verdictul pe
+care l-ar da analizând fișierul întreg. Serverul e partea care știe, decide și
+numără.
 
 Construit în FastAPI. Perechea lui:
 [edr-agent](https://github.com/ZiGabiZi/edr-agent), care rulează pe endpoint și
-decide ce merită trimis.
+decide ce merită trimis. Regulile comune sunt în [contracts/](contracts/),
+identice în ambele repo-uri și verificate automat.
 
 Lucrare de licență.
 
-**Unde a ajuns (18 noiembrie 2026).** Serverul primește evenimente și heartbeat-uri
-autentificate, măsoară pe fir cât a plecat de pe fiecare endpoint și publică
-raportul față de un sistem care ar urca tot. La fiecare fișier cu amprentă spune
-ce se știe despre el la treapta zero: dispoziția din instantaneul de reputație
-(RDS și MalwareBazaar), pe câte mașini l-a văzut parcul și ce ar decide banda
-minimă de incertitudine. Nimic nu escaladează încă în realitate: nu există
-treapta T1 și niciun motor de analiză. Măsurătoarea pe cele cinci endpoint-uri
-de laborator, cu corpusul fixat de 1494 de fișiere, urmează.
+---
+
+## Treptele divulgării
+
+| Treaptă | Ce primește serverul | Ce poate decide | Stadiu |
+|---|---|---|---|
+| T0 | amprenta SHA-256 și metadatele, niciun octet de conținut | reputația amprentei, memoria parcului, un verdict deja obținut | implementată și măsurată pe parc |
+| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | extractorul [`pdp/`](pdp/), identic cu al agentului, e scris și testat; motorul care îl judecă urmează |
+| T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | proiectată |
+| T3 | fișierul întreg, cu amprenta recalculată de server | verdictul complet | proiectată |
+
+Regulile complete (motorul și oracolul, decizia pe treaptă, mașina de stări pe
+amprentă, canalul de escaladare) sunt în
+[contracts/PROTOCOL.md](contracts/PROTOCOL.md). Felul în care se măsoară costul
+e în [contracts/METRICS.md](contracts/METRICS.md).
+
+---
+
+## Ce face serverul
+
+- **Primește evenimente și heartbeat-uri autentificate**, cu o cheie proprie
+  pentru fiecare agent, legată de identitatea din corpul cererii.
+- **Ingestie idempotentă**: retransmisiile aceluiași eveniment nu creează
+  duplicate, deci livrarea *at-least-once* a agentului e sigură.
+- **Urmărește continuitatea fiecărui agent** pe trei axe separate (repornire,
+  ferestre ratate, încercări eșuate) și **starea supravegherii**, nu doar
+  prezența.
+- **Consultă reputația la T0**: un instantaneu de 72.029.536 de amprente din
+  RDS (NIST) și MalwareBazaar, pe două axe, cu răspunsul dat ca dispoziție de
+  treaptă, niciodată ca verdict.
+- **Ține memoria parcului**: pe câte mașini a văzut fiecare conținut.
+- **Decide la T0, în banda minimă,** dacă un fișier s-ar închide aici sau ar
+  urca pe scară, și consemnează decizia.
+- **Măsoară pe fir cât a plecat de pe fiecare endpoint** și publică raportul
+  față de un sistem care ar urca tot, pe rulări de măsurătoare cu nume.
+- **Păstrează pre-înregistrările** măsurătorilor în [measurements/](measurements/):
+  predicțiile se comit înainte de rulare.
+- **Are extractorul T1, [`pdp/`](pdp/)**, același pachet ca pe agent, fișier cu
+  fișier. Serverul îl va folosi ca să refacă singur vectorul din fișierul întreg
+  și să calculeze verdictul de referință. Ce descrie și de ce iese identic pe
+  două sisteme e explicat în
+  [README-ul agentului](https://github.com/ZiGabiZi/edr-agent#pdp-un-fișier-descris-în-cel-mult-128-de-octeți),
+  unde e scris pachetul.
+
+---
+
+## Ce s-a demonstrat
+
+| Rezultat | Cum |
+|---|---|
+| **Pe un parc de cinci endpoint-uri, fiecare cifră prezisă dinainte a ieșit exact:** banda pe fiecare endpoint, politica strictă, brațul rece, prevalența, dispoziția și concentrarea. Un corpus de 1494 de conținuturi, eliberat pe rând pe cinci mașini Windows clonate: 5784 de evenimente, fără nicio dublură. | măsurătoare cu predicțiile pre-înregistrate înainte de rulare |
+| **Memoria parcului reduce escaladările de zeci de ori.** Primul endpoint ar fi escaladat 535 de conținuturi; fiecare dintre următoarele, doar 10–16. În total 589 de escaladări, câte una pe fiecare conținut necunoscut. Fără sursa de amenințări (brațul rece) ar fi fost 919. | aceeași măsurătoare |
+| **Costul T0 nu crește odată cu parcul.** Octeții pe fir ai fiecărui endpoint diferă de ai primului cu cel mult 0,38%. | aceeași măsurătoare |
+| **5,04 MB trimiși față de 138,2 GB dacă s-ar fi urcat fișierele** (raport 0,000036). Raportul depinde de mărimea fișierelor din corpus și nu e, singur, afirmația lucrării. | aceeași măsurătoare |
+| **De ~567 de ori mai puțini octeți decât urcarea fișierelor** pe un corpus sintetic de 444 de fișiere (143,1 MiB). | linia de bază, cu definiția metricii de atunci[^baza] |
+| **Histograma prevalenței a reprodus exact predicția** `{1: 363, 2: 64, 3: 21, 5: 1046}`, întâi pe amprente sintetice, apoi pe parc. | condusă cu planul de plasare al corpusului |
+| **Descrierea T1 iese identică pe agent și pe server.** Vectorii de referință ai fixture-urilor din edr-agent se reproduc aici octet cu octet. | testele lui `pdp/` pe Python 3.12 (al serverului), pe Windows și pe Linux |
+| **Contractele și `pdp/` nu pot diverge între agent și server** fără ca testele unuia dintre repo-uri să pice. | testele de sincronizare din ambele repo-uri |
+
+[^baza]: Atunci numărătorul era estimat din evenimentele stocate, iar numitorul
+    nu includea plicul. Cifra n-a fost recalculată cu definiția de azi, iar
+    corpusul ei, cu fișiere umplute cu un singur octet repetat, nu spune nimic
+    despre parc.
 
 ---
 
@@ -39,11 +103,11 @@ Rutele de citire primesc `run_id=<eticheta>` sau `all_runs=true`; implicit
 descriu rularea curentă. Metrica primește și `agent_id`.
 
 Secretul de operator e, deocamdată, chiar secretul de înrolare, trimis în
-antetul `X-Enrollment-Secret` — singura credențială de nivel de operator care
-există (edr-server#12). Cele cinci rute de citire sunt deliberat deschise în
-acest pas, fiindcă analistul nu are încă un secret propriu. E o gaură cunoscută,
-urmărită ca issue (edr-server#9), nu o scăpare; ce garantează totuși proiectarea
-e că prin ele **nu se scurg credențiale** și nici lista mașinilor oarbe.
+antetul `X-Enrollment-Secret`: singura credențială de nivel de operator care
+există (edr-server#12). Cele cinci rute de citire sunt deliberat deschise,
+fiindcă analistul nu are încă un secret propriu. E o gaură cunoscută, urmărită
+ca issue (edr-server#9), nu o scăpare; ce garantează totuși proiectarea e că
+prin ele **nu se scurg credențiale** și nici lista mașinilor oarbe.
 
 Contractul complet al antetelor: [contracts/AUTH.md](contracts/AUTH.md).
 Contractul corpurilor: [contracts/wire-contract.json](contracts/wire-contract.json).
@@ -58,10 +122,10 @@ sprijină deci pe corectitudinea agentului.
 
 ### Autentificare legată de conținut
 
-Fiecare scriere verifică două lucruri separate: că **cheia e cunoscută**, și că
+Fiecare scriere verifică două lucruri separate: că **cheia e cunoscută** și că
 ea aparține chiar `agent_id`-ului din corpul cererii. Al doilea pas e cel mai
-ușor de uitat și fără el primul nu valorează mare lucru — altfel toți agenții
-sunt autentificați și oricare poate scrie în numele oricui, iar un endpoint
+ușor de uitat, iar fără el primul nu valorează mare lucru: toți agenții ar fi
+autentificați și oricare ar putea scrie în numele oricui, deci un endpoint
 compromis ar putea fabrica activitate pe altă mașină.
 
 ### Ordinea verificărilor e o decizie de securitate
@@ -69,7 +133,7 @@ compromis ar putea fabrica activitate pe altă mașină.
 Pe `/api/events`: identitate → legare cu corpul → abia apoi existența agentului.
 
 Invers, diferența dintre `404` și `200` ar spune unui agent autentificat care
-`agent_id`-uri există în parc — o rută de enumerare oferită tocmai celui care nu
+`agent_id`-uri există în parc: o rută de enumerare oferită tocmai celui care nu
 are voie să știe.
 
 ### Codurile de răspuns sunt alese pentru ce face agentul cu ele
@@ -94,7 +158,7 @@ Depozitul e ținut **separat** de registrul de agenți, din două motive
 independente. Unul de confidențialitate: `GET /api/agents` e public, iar o cheie
 scrisă în dicționarul agentului ar fi ajuns direct în răspunsul ei. Altul de
 disponibilitate: registrul e volatil și se pierde la repornire, dar cheile sunt
-persistate — dacă ar dispărea odată cu el, tot parcul ar rămâne blocat afară,
+persistate. Dacă ar dispărea odată cu el, tot parcul ar rămâne blocat afară,
 fiindcă agenții și-au consumat deja secretul de înrolare.
 
 ---
@@ -105,12 +169,12 @@ fiindcă agenții și-au consumat deja secretul de înrolare.
 
 | Semnal | De unde vine | Ce răspunde |
 |---|---|---|
-| **repornire** | `agent_instance_id` — incarnarea procesului | procesul agentului a repornit? |
+| **repornire** | `agent_instance_id`, incarnarea procesului | procesul agentului a repornit? |
 | **ferestre ratate** | ceasul propriu al serverului (`last_seen`) | cât timp a fost endpoint-ul neacoperit? |
 | **încercări eșuate** | contorul de secvență al agentului | câte heartbeat-uri n-au ajuns? |
 
-Motivul separării: un singur contor purta înainte două semnale ortogonale — „a
-repornit procesul" și „a sosit un pachet mai vechi" — iar ele arată identic dacă
+Motivul separării: un singur contor purta înainte două semnale ortogonale, „a
+repornit procesul" și „a sosit un pachet mai vechi", iar ele arată identic dacă
 privești un singur număr.
 
 Iar durata **nu poate** fi derivată din secvență: încercările agentului sunt
@@ -121,7 +185,7 @@ ceară niciun câmp nou și fără să creadă ceasul endpoint-ului.
 
 ### Ingestie idempotentă
 
-Retransmisiile aceluiași `client_event_id` nu creează duplicate — ceea ce face
+Retransmisiile aceluiași `client_event_id` nu creează duplicate, ceea ce face
 livrarea *at-least-once* a agentului sigură de folosit.
 
 ### Supravegherea, nu doar prezența
@@ -168,21 +232,6 @@ amprentă validă, iar plicul e corpul cererii care a adus evenimentul, măsurat
 cu aceeași riglă ca numărătorul (edr-server#14). `always_upload.concentration`
 spune cât din numitor vine de la fișierul cel mai mare și de la fiecare agent.
 
-**Prima cifră, cu definiția ei de atunci.** Pe 25–26 august 2026, pe un corpus
-sintetic de 444 de fișiere (143,1 MiB), prin lanțul real:
-
-| | octeți |
-|---|---:|
-| un sistem always-upload ar fi trimis | 150.070.385 |
-| a primit efectiv | 264.593 |
-| conținut de fișier | 0 |
-
-Adică de ~567 de ori mai puțin. Cifra e a metricii de atunci: numărător estimat
-din evenimentele stocate, numitor fără plic. N-a fost recalculată sub definiția
-de azi, iar corpusul ei, cu fișiere umplute cu un singur octet repetat, nu spune
-nimic despre parc. Cifra lucrării va veni din măsurătoarea pe cele cinci
-endpoint-uri.
-
 Metrica ține separat **conținutul divulgat** de **costul metadatelor**. Zero
 conținut nu înseamnă cost zero: canalul de evenimente circulă la fiecare fișier
 atins, nu doar la cele escaladate, iar o metrică ce ar raporta doar conținutul ar
@@ -193,79 +242,9 @@ n-au dimensiune, deci numitorul e o subestimare. Statusurile rămân separate,
 pentru că `unstable` e cost impus de fișier, iar `skipped_capacity` și
 `skipped_shutdown` sunt cost impus de agent.
 
----
-
-## Rulare și operare
-
-```bash
-python -m venv .venv && .venv/bin/pip install -r requirements.txt
-```
-
-```bash
-EDR_ENROLLMENT_SECRET=alege-un-secret .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
-```
-
-Fără variabila de mediu, serverul generează singur un secret și îl scrie în
-`enrollment_secret.txt`, logând **calea**, niciodată valoarea. Nu există mod
-„fără secret": un server care ar accepta înrolări neautentificate când
-configurarea lipsește ar transforma o omisiune de operator într-o gaură tăcută.
-
-Revocarea unei chei se face direct pe server:
-
-```python
-from app.services import auth_service
-auth_service.revoke_agent_key("endpoint-01")
-auth_service.list_key_records()   # amprente, niciodată chei
-```
-
-Are efect după repornirea serverului — cheile trăiesc în memoria procesului. E o
-limitare cunoscută, urmărită ca issue (edr-server#10).
-
-### Rularea de măsurătoare
-
-Fiecare eveniment poartă eticheta rulării în care a sosit. La pornire serverul
-deschide singur o rulare `auto-...`; un experiment se face sub o etichetă dată de
-operator, deschisă înainte ca agenții să trimită ce trebuie măsurat:
-
-```bash
-curl -s http://<server>:8000/api/runs/current
-curl -s -X POST -H "X-Enrollment-Secret: <secret>" http://<server>:8000/api/runs/<eticheta>
-```
-
-Eticheta are cel mult 64 de caractere (litere, cifre, `.`, `_`, `-`, cu început
-alfanumeric), nu poate începe cu `auto-` și nu poate fi `current`. **O etichetă
-folosită o dată nu se mai poate redeschide** (409), iar o repornire a serverului
-deschide o rulare `auto-` nouă, deci un experiment întrerupt continuă sub alt
-nume. Numărătorul măsurat descrie procesul curent, așa că metrica se citește
-înainte să deschizi altă rulare în același proces (`METRICS.md` §7.5, §9).
-
-Testele — **487**:
-
-```bash
-.venv/bin/python -m pytest app/tests -q
-```
-
-Verificările cross-repo cer clona `edr-agent` alături. Absența ei e skip local și
-eșec sub CI; `EDR_REQUIRE_PEER_REPO` forțează oricare comportament.
-
-
-### Pe VM, ca serviciu
-
-Pe VM-ul de laborator serverul rulează sub systemd. Pregătirea se face o
-singură dată, după un snapshot: actualizări, SSH doar cu cheie, firewall
-deschis doar rețelei de laborator, serviciul și dreptul de a-l reporni fără
-parolă. Efectul rămâne în `/etc`, nu în repo.
-
-```bash
-sudo bash deploy/setup-vm.sh --allow-service-control
-sudo systemctl restart edr-server     # după o modificare de cod
-journalctl -u edr-server -f           # ieșirea live
-```
-
-Portul se deschide abia după amprenta lui `reputation.db`: ~10 s cu fișierul
-în cache, până la câteva minute după un boot la rece. Agentul reîncearcă
-singur, deci nu trebuie oprit. Oprirea se face cu `systemctl stop` sau „Shut
-Down Guest”, nu cu Power Off, ca jurnalul WAL să ajungă în `edr_server.db`.
+**Pre-înregistrarea.** Predicțiile unei rulări se scriu și se comit în
+[measurements/](measurements/) înainte ca eticheta ei să fie deschisă. Data
+commit-ului public e dovada că predicțiile au venit înaintea rezultatelor.
 
 ---
 
@@ -278,9 +257,8 @@ costul per endpoint ar fi constant în dimensiunea parcului.
 
 **Se construiește afară, se citește înăuntru.** Importul cere ~169 GiB de spațiu
 tranzitoriu; serverul are 66 liberi. Dar motivul nu e aritmetic: într-un mediu
-izolat, o bază de reputație nu se construiește în rețeaua închisă — se
-construiește afară și se livrează ca artefact, aceeași mișcare ca la coborârea
-rulesetului. Construirea și verificarea (`reputation_import_rds.py`,
+izolat, o bază de reputație nu se construiește în rețeaua închisă, ci afară, și
+se livrează ca artefact. Construirea și verificarea (`reputation_import_rds.py`,
 `reputation_import_bazaar.py`, `reputation_build.py`, `reputation_coverage.py`)
 rulează pe gazdă și n-ar putea rula aici. Pe server rulează doar citirea
 (`reputation_store.py`), dispoziția la ingestie (`reputation_disposition.py`) și
@@ -312,7 +290,7 @@ python3 -m zipfile -e RDS_2026.03.1_modern_minimal.zip rds_2026/
 
 Importul RDS e reluabil: `Ctrl+C` oricând, iar reluarea continuă de la ultima
 amprentă comisă și ajunge în aceeași stare ca o rulare neîntreruptă. Baza de lucru
-`.build` nu e instantaneul — devine unul abia prin sigilare, care o trece prin
+`.build` nu e instantaneul: devine unul abia prin sigilare, care o trece prin
 `VACUUM INTO`. Pasul acela nu e o optimizare: o bază lăsată în WAL nu se poate
 deschide read-only fără drept de scriere, fiindcă cititorul are nevoie să creeze
 `-wal` și `-shm`.
@@ -333,7 +311,7 @@ benigne și necunoscute în același timp; al doilea, că ediția importată nu 
 versiunea de Windows folosită.
 
 Cu `--amprenta`, raportul refuză să ruleze pe alt instantaneu decât cel numit. O
-cale greșită ar produce zerouri — cea mai flatantă cifră posibilă despre un sistem
+cale greșită ar produce zerouri: cea mai flatantă cifră posibilă despre un sistem
 de confidențialitate, obținută dintr-o greșeală de tastare.
 
 ### Citirea, pe server
@@ -348,15 +326,15 @@ reputation_store.lookup(sha256_ca_32_de_octeti)   # -> Knowledge, niciodată Non
 reputation_store.snapshot_identity()              # amprentă + surse, pentru METRICS.md 8
 ```
 
-`lookup()` întoarce întotdeauna ambele axe — *cunoscut ca software* și *cunoscut ca
-amenințare* — niciodată un boolean și niciodată `None`. Nu există și nu va exista
-un câmp `clean`: `CORPUS.md` 5.4 interzice verdictul curat derivat din
+`lookup()` întoarce întotdeauna ambele axe, *cunoscut ca software* și *cunoscut
+ca amenințare*, niciodată un boolean și niciodată `None`. Nu există și nu va
+exista un câmp `clean`: `CORPUS.md` 5.4 interzice verdictul curat derivat din
 apartenența la RDS, iar un câmp cu numele acela ar fi citit ca verdict de prima
 persoană grăbită.
 
 **Ce se declară lângă orice cifră** (`METRICS.md` 8.1): amprenta instantaneului,
-sursele consultate cu versiunile lor, și **brațul ablației**. Ultimul nu e
-opțional — selecția corpusului a fost făcută din inventarul de amenințări, deci un
+sursele consultate cu versiunile lor și **brațul ablației**. Ultimul nu e
+opțional: selecția corpusului a fost făcută din inventarul de amenințări, deci un
 instantaneu care îl conține închide tot stratul malițios la treapta zero. O cifră
 raportată fără să spună care braț a fost rulat poate fi produsă și de o simplă
 listă de amprente.
@@ -364,7 +342,7 @@ listă de amprente.
 ### Consultarea, la ingestie
 
 La fiecare eveniment care poartă `sha256`, serverul consultă depozitul, persistă
-rezultatul lângă eveniment și îl declară în răspuns — în **aceeași** cerere.
+rezultatul lângă eveniment și îl declară în răspuns, în **aceeași** cerere.
 Nimic nu urcă în plus: dispoziția merge pe legătura descendentă, iar închiderea
 la treapta zero costă exact evenimentul T0 care a fost oricum trimis.
 
@@ -379,19 +357,19 @@ Cinci valori, care enumeră cele patru celule ale 2×2-ului plus indisponibilita
 | `known_malicious` | dovadă externă de amenințare; poartă proveniența |
 | `known_software` | prezent în RDS; **nu** înseamnă curat |
 | `both_axes` | ambele axe; celula de suprapunere, care nu se colapsează |
-| `unknown` | depozitul a fost întrebat și nu știe — candidatul la treapta următoare |
+| `unknown` | depozitul a fost întrebat și nu știe: candidatul la treapta următoare |
 | `reputation_unavailable` | depozitul **nu a putut fi întrebat** |
 
 **Ce întoarce serverul e o dispoziție de treaptă, nu un verdict.** Spune ce se
-știe la adâncimea T0, atât. Verdictele imuabile, legate de conținut, cu cheia
-`(sha256, versiune_ruleset, treaptă_de_dovadă)`, sunt Etapa 3; `verdict`,
-`clean`, `benign` și `safe` sunt **câmpuri interzise** în contractul de fir,
-tocmai ca enumul refuzat în depozit să nu se întoarcă pe legătură.
+știe la adâncimea T0, atât. Verdictele imuabile, legate de conținut, sunt
+definite în `PROTOCOL.md` (memoria verdictelor) și vin odată cu motorul;
+`verdict`, `clean`, `benign` și `safe` sunt **câmpuri interzise** în contractul
+de fir, tocmai ca enumul refuzat în depozit să nu se întoarcă pe legătură.
 
-**Ultimele două valori nu se contopesc**, și e cea mai importantă alegere a
-pasului. `unknown` înseamnă „am întrebat și nu se știe". `reputation_unavailable`
+**Ultimele două valori nu se contopesc**, și e cea mai importantă alegere de
+aici. `unknown` înseamnă „am întrebat și nu se știe". `reputation_unavailable`
 înseamnă „n-am putut întreba". Adunate, o pană a instantaneului ar arăta identic
-cu un corpus complet nou — adică exact variabila de care depinde afirmația
+cu un corpus complet nou, adică exact variabila de care depinde afirmația
 lucrării. Evenimentul se acceptă și atunci: un 5xx ar cupla disponibilitatea
 telemetriei de cea a reputației, iar coada agentului ar reîncerca la nesfârșit un
 eveniment perfect valid.
@@ -400,8 +378,8 @@ eveniment perfect valid.
 spune ce se știe; două mecanisme de decizie în același răspuns s-ar contrazice pe
 tăcute, iar decizia aparține benzii de incertitudine.
 
-**Ce se persistă:** dispoziția, în evenimentul stocat — deci ce știa serverul la
-T0 în rularea X se poate reconstrui după ce răspunsul a plecat. La o
+**Ce se persistă:** dispoziția, în evenimentul stocat, deci ce știa serverul la
+T0 într-o rulare se poate reconstrui după ce răspunsul a plecat. La o
 retransmisie se păstrează dispoziția PRIMEI sosiri, nu a instantaneului de acum;
 altfel același eveniment ar avea două adevăruri după un schimb de instantaneu.
 Identitatea instantaneului se consemnează o dată **pe rulare**, în tabelul
@@ -426,7 +404,7 @@ Ce ar răspunde serverul pentru o amprentă anume, fără server pornit:
 
 `--exemple` alege singur câte un hash din fiecare celulă ocupată a
 instantaneului. Unealta trece prin exact codul folosit de ingestie și declară
-amprenta, sursele și brațul ablației — dar **nu scrie nimic**: nu consemnează
+amprenta, sursele și brațul ablației, dar **nu scrie nimic**: nu consemnează
 nicio rulare, deci nu atinge un experiment în curs.
 
 ---
@@ -452,9 +430,10 @@ parcului: la fiecare eveniment cu amprentă, serverul notează perechea
 - **E interzisă pe cerere.** Un endpoint care și-ar declara singur prevalența
   și-ar putea fabrica propria închidere.
 
-Cifra publicată e histograma, în secțiunea `prevalence` (`METRICS.md` 3.6).
-Condusă cu planul de plasare al corpusului, pe amprente sintetice, a ieșit exact
-cum fusese pre-înregistrată: `{1: 363, 2: 64, 3: 21, 5: 1046}`.
+Cifra publicată e histograma, în secțiunea `prevalence` (`METRICS.md` 3.6). A
+ieșit exact cum fusese pre-înregistrată, `{1: 363, 2: 64, 3: 21, 5: 1046}`,
+întâi pe amprente sintetice conduse cu planul de plasare al corpusului, apoi pe
+parc.
 
 ---
 
@@ -489,24 +468,109 @@ Cifra publicată e **tabelul**, în secțiunea `band` (`METRICS.md` 3.7): celule
 dispoziție × văzut înainte × prevalență la sosire, din care se citește orice
 politică fără altă rulare. Alături stau ambele politici pre-înregistrate
 (`t0-min-1` și varianta strictă, care tratează `known_software` ca `unknown`),
-plus golurile. Predicția pentru măsurătoare, scrisă înainte: 589 de escaladări în
-brațul semiînzestrat, câte una per conținut necunoscut, și 919 în brațul rece.
-Banda e verificată deocamdată doar de teste, nu pe parc.
+plus golurile. Pe parc, banda a dat exact predicția scrisă înainte: 589 de
+escaladări, câte una pe conținut necunoscut, iar în brațul rece 919.
 
 ---
 
-## Cum a fost construit
+## Rulare și operare
+
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+
+```bash
+EDR_ENROLLMENT_SECRET=alege-un-secret .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Fără variabila de mediu, serverul generează singur un secret și îl scrie în
+`enrollment_secret.txt`, logând **calea**, niciodată valoarea. Nu există mod
+„fără secret": un server care ar accepta înrolări neautentificate când
+configurarea lipsește ar transforma o omisiune de operator într-o gaură tăcută.
+
+Revocarea unei chei se face direct pe server:
+
+```python
+from app.services import auth_service
+auth_service.revoke_agent_key("endpoint-01")
+auth_service.list_key_records()   # amprente, niciodată chei
+```
+
+Are efect după repornirea serverului, fiindcă procesul ține cheile în memorie.
+E o limitare cunoscută, urmărită ca issue (edr-server#10).
+
+### Rularea de măsurătoare
+
+Fiecare eveniment poartă eticheta rulării în care a sosit. La pornire serverul
+deschide singur o rulare `auto-...`; un experiment se face sub o etichetă dată de
+operator, deschisă înainte ca agenții să trimită ce trebuie măsurat:
+
+```bash
+curl -s http://<server>:8000/api/runs/current
+curl -s -X POST -H "X-Enrollment-Secret: <secret>" http://<server>:8000/api/runs/<eticheta>
+```
+
+Eticheta are cel mult 64 de caractere (litere, cifre, `.`, `_`, `-`, cu început
+alfanumeric), nu poate începe cu `auto-` și nu poate fi `current`. **O etichetă
+folosită o dată nu se mai poate redeschide** (409), iar o repornire a serverului
+deschide o rulare `auto-` nouă, deci un experiment întrerupt continuă sub alt
+nume. Numărătorul măsurat descrie procesul curent, așa că metrica se citește
+înainte să deschizi altă rulare în același proces (`METRICS.md` §7.5, §9).
+
+### Testele
+
+494 de teste:
+
+```bash
+.venv/bin/python -m pytest app/tests -q
+```
+
+Verificările cross-repo cer clona `edr-agent` alături. Absența ei e skip local și
+eșec sub CI; `EDR_REQUIRE_PEER_REPO` forțează oricare comportament. Tot din
+clona agentului vin fixture-urile pe care `app/tests/test_pdp.py` reface
+vectorii de referință.
+
+Dependențele lui `pdp/` (`pefile`, `olefile`, `signify` cu `mscerts`) sunt
+fixate la aceleași versiuni ca pe agent. `oscrypto` se instalează dintr-o
+arhivă a unui commit de pe GitHub, verificată de pip după amprenta ei:
+versiunea 1.3.0 de pe PyPI nu recunoaște OpenSSL 3.0.13 de pe VM.
+
+### Pe VM, ca serviciu
+
+Pe VM-ul de laborator serverul rulează sub systemd. Pregătirea se face o
+singură dată, după un snapshot: actualizări, SSH doar cu cheie, firewall
+deschis doar rețelei de laborator, serviciul și dreptul de a-l reporni fără
+parolă. Efectul rămâne în `/etc`, nu în repo.
+
+```bash
+sudo bash deploy/setup-vm.sh --allow-service-control
+sudo systemctl restart edr-server     # după o modificare de cod
+journalctl -u edr-server -f           # ieșirea live
+```
+
+Portul se deschide abia după amprenta lui `reputation.db`: ~10 s cu fișierul
+în cache, până la câteva minute după un boot la rece. Agentul reîncearcă
+singur, deci nu trebuie oprit. Oprirea se face cu `systemctl stop` sau „Shut
+Down Guest”, nu cu Power Off, ca jurnalul WAL să ajungă în `edr_server.db`.
+
+Înaintea unei rulări pe parc, `deploy/preflight_identity.py` verifică în
+registrul serverului că endpoint-urile clonate au identități distincte.
+
+---
+
+## Cum a fost construit și verificat
 
 **Contractul de fir e un artefact partajat, verificat automat.** `edr-agent` nu
-poate importa modulele de aici — sunt repo-uri separate — deci își ținea propria
+poate importa modulele de aici, fiind repo-uri separate, deci își ținea propria
 copie a numelor de câmpuri, actualizată din memoria unui om. Un câmp redenumit pe
 o singură parte nu producea nicio eroare: producea **date lipsă**, descoperite
 luni mai târziu.
 
 `contracts/wire-contract.json` e comis identic în ambele repo-uri. Testele
 confruntă schemele Pydantic cu el, *și* cele două exemplare între ele. La fel
-pentru `contracts/AUTH.md`, unde o divergență ar produce un `401` permanent care
-arată exact ca o cheie greșită.
+pentru documentele de reguli (`AUTH.md`, `METRICS.md`, `CORPUS.md`,
+`PROTOCOL.md`): la `AUTH.md`, de exemplu, o divergență ar produce un `401`
+permanent care arată exact ca o cheie greșită.
 
 **Un câmp necunoscut se aude, dar nu respinge.** Pydantic aruncă implicit cheile
 nedeclarate: agentul primea `200 OK`, iar câmpul rămânea `None`. `WireModel`
@@ -518,20 +582,22 @@ Adică exact greșeala pe care „forbid" o face vizibilă ar opri monitorizarea
 câmp necompletat e recuperabil; un eveniment șters, nu.
 
 **Testele apără invariante, nu linii.** Un test verifică faptul că înregistrarea
-nu adoptă incarnarea; altul, că modelul de eveniment nu poate purta conținut —
+nu adoptă incarnarea; altul, că modelul de eveniment nu poate purta conținut,
 prin **forma numelui de câmp**, nu printr-o listă fixă, deci acoperă și câmpuri
 pe care nimeni nu le-a inventat încă.
+
+**Măsurătorile au predicțiile scrise înainte.** Fiecare cifră așteptată e fixată
+înainte de deschiderea rulării, iar rezultatul se compară cu ea, nu invers.
+Brațul rece al reputației se calculează din aceeași rulare, ca afirmația să nu
+depindă de faptul că sursa de amenințări conține chiar mostrele corpusului.
 
 **Fiecare problemă devine întâi un issue**, care numește lanțul de eșec, nu
 simptomul. Urma scrisă a problemelor găsite face parte din valoarea lucrării.
 
-**Verificare manuală end-to-end**, cu agentul pe altă mașină: chei greșite,
-identități împrumutate, revocări, restarturi de server cu registru volatil.
-Serverul rulează ca serviciu systemd pe un VM de laborator din 22 octombrie 2026,
-iar din 17 noiembrie cele cinci endpoint-uri Windows clonate au fiecare
-identitate proprie și s-au înregistrat ca agenți distincți.
-
-La 18 noiembrie 2026: 10 issue-uri închise și 4 deschise.
+**Verificare end-to-end pe laborator.** Serverul rulează ca serviciu systemd pe
+un VM, iar agentul pe cinci endpoint-uri Windows clonate, fiecare cu identitate
+proprie. Scenariile manuale acoperă chei greșite, identități împrumutate,
+revocări și restarturi de server cu registru volatil.
 
 ---
 
@@ -557,7 +623,7 @@ Partea de server a lucrării:
    serverului.
 
 5. **Coduri de răspuns alese după ce face agentul cu ele**, nu după convenția
-   HTTP — cu ordinea verificărilor aleasă ca să nu ofere enumerare.
+   HTTP, cu ordinea verificărilor aleasă ca să nu ofere enumerare.
 
 6. **Contracte cross-repo verificate automat**, cu politică explicită pentru
    absența repo-ului pereche: skip local, eșec sub CI. Un skip tăcut pe o mașină
@@ -578,22 +644,26 @@ Partea de server a lucrării:
 
 ---
 
-## Future work
-
-**Măsurătoarea pe parc.** Corpusul de 1494 de fișiere pe cele cinci
-endpoint-uri, adăugate pe rând, cu ordinea fixată dinainte și serverul pornit pe
-toată durata rulării. De ea depind costul marginal per endpoint (`METRICS.md`
-3.1) și verificarea predicțiilor scrise pentru prevalență și pentru bandă.
+## Ce urmează
 
 **Treapta T1 și escaladarea reală.** Banda decide azi că un fișier ar escalada,
 dar nimeni nu cere nimic: `next_action` rămâne `"none"`, iar `collect_file_path`
-din directiva de heartbeat e un câmp nefolosit. Fără un motor de analiză nu
-există nici oracolul din `METRICS.md` 4.
+din directiva de heartbeat e un câmp nefolosit. Rămân, în ordine:
 
-**Mașina de stări per fișier.** Determinarea autoritară a noutății: prima
-apariție a acestui hash la această cale. E declarată în contract ca
-responsabilitate a serverului, dar neimplementată. Până atunci, noutatea benzii
-e „prima vedere a conținutului în parc", nu „prima apariție la această cale".
+1. motorul de analiză, în `app/analysis/`: 23 de indicatori structurali calculați
+   din vectorul T1, regulile YARA Forge `core` și un prag fix, cu scorul dat ca
+   interval după dovada disponibilă (`PROTOCOL.md` §3);
+2. legarea lui `pdp/` de server, ca să refacă singur vectorul din fișierul
+   întreg la T3;
+3. oracolul: același motor rulat pe fișierul întreg, pentru fiecare conținut din
+   corpus, cu pre-înregistrarea comisă înainte;
+4. testul offline că T1 poate decide destule fișiere cât să merite;
+5. cererea T1 către agent, într-o versiune nouă a contractului de fir.
+
+**Mașina de stări pe amprentă.** Definită în `PROTOCOL.md` §5: stările unui
+conținut pe scară, memoria verdictelor, expirarea și plafonul de divulgare.
+Până atunci, noutatea benzii e „prima vedere a conținutului în parc", nu „prima
+apariție la această cale".
 
 **Direcția descendentă, nemăsurată.** Contabilizarea de fir numără doar ce
 primește serverul. Blocurile `reputation` și `prevalence` din răspuns nu intră
@@ -603,31 +673,29 @@ primește serverul. Blocurile `reputation` și `prevalence` din răspuns nu intr
 deci distribuția din `METRICS.md` 3.2 se poate calcula, dar nu se calculează
 încă.
 
-**Vederea și evenimentul în aceeași tranzacție.** Azi vederea se scrie în
-registrul de prevalență înaintea evenimentului. Dacă inserarea evenimentului
-pică, retransmisia își găsește propria vedere și primește `inherit`; cazul se
-vede în cifră (`inherited_without_escalation`), dar nu e prevenit.
+**Vederea și evenimentul în aceeași tranzacție.** Vederea se scrie în registrul
+de prevalență înaintea evenimentului. Dacă inserarea evenimentului pică,
+retransmisia își găsește propria vedere și primește `inherit`; cazul se vede în
+cifră (`inherited_without_escalation`), dar nu e prevenit.
 
 **Verificarea semantică a canalului de evenimente.** Garanția „niciun conținut pe
-canalul de evenimente" e apărată azi prin forma numelor de câmpuri, nu prin ce
+canalul de evenimente" e apărată prin forma numelor de câmpuri, nu prin ce
 conțin.
 
 **Autentificarea rutelor de citire**, împreună cu un secret propriu pentru
 analist și operator, cu drepturi distincte de cele ale agenților
 (edr-server#9, edr-server#12).
 
-**Revocare fără repornire.** Astăzi o revocare rescrie fișierul, dar procesul
-care rulează ține cheile în memorie și nu îl recitește (edr-server#10).
+**Revocare fără repornire.** O revocare rescrie fișierul, dar procesul care
+rulează ține cheile în memorie și nu îl recitește (edr-server#10).
 
-**Persistență reală, jumătatea rămasă.** `agents_store` e încă o structură în
-memorie. Depozitul de chei a fost persistat primul, pentru că altfel repornirea
-ar fi blocat parcul; evenimentele au urmat la 1.4.2, în SQLite, împreună cu
-registrul rulărilor de măsurătoare — deci metrica nu mai e legată de pornirea
-curentă a procesului. Inventarul de agenți e ce a mai rămas: o repornire îl
-golește, iar continuitatea se reconstruiește din heartbeat-uri.
+**Persistență reală, jumătatea rămasă.** Cheile, evenimentele și registrul
+rulărilor de măsurătoare sunt persistate, deci metrica nu e legată de pornirea
+curentă a procesului. `agents_store` a rămas o structură în memorie: o repornire
+golește inventarul, iar continuitatea se reconstruiește din heartbeat-uri.
 
-**TLS.** Terminarea TLS și emiterea certificatelor. Astăzi cheia de API circulă
-în clar, iar autentificarea apără împotriva unui client fără secret, nu împotriva
+**TLS.** Terminarea TLS și emiterea certificatelor. Cheia de API circulă în
+clar, iar autentificarea apără împotriva unui client fără secret, nu împotriva
 unui ascultător pe traseu (edr-server#8).
 
 Problemele deschise: [issues](https://github.com/ZiGabiZi/edr-server/issues).
