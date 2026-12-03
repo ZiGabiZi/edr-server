@@ -1,6 +1,9 @@
 # Calibrarea entropiei: tabelele
 
-Surse: benigne-masuri.csv, upx.csv, transformari.csv
+Surse: benigne-masuri.csv, upx.csv, transformari.csv, publicate aici ca
+[`calibrare-entropie-benigne.csv`](calibrare-entropie-benigne.csv),
+[`calibrare-entropie-upx.csv`](calibrare-entropie-upx.csv) și
+[`calibrare-entropie-transformari.csv`](calibrare-entropie-transformari.csv).
 
 ## 0. Stările rândurilor
 

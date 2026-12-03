@@ -6,6 +6,15 @@ de rulare). Tabelele complete, generate de subcomanda `tabele`, sunt în
 [`calibrare-entropie-tabele.md`](calibrare-entropie-tabele.md). Rularea a avut loc
 pe 3 decembrie 2026, între 21:07 și ~21:45 UTC.
 
+Măsurile brute, câte un rând pe fișier și variantă, sunt publicate fără căi:
+[`calibrare-entropie-benigne.csv`](calibrare-entropie-benigne.csv) (B, 9251 de
+rânduri), [`calibrare-entropie-upx.csv`](calibrare-entropie-upx.csv) (1800) și
+[`calibrare-entropie-transformari.csv`](calibrare-entropie-transformari.csv)
+(6000). Tabelele se refac din ele cu `Calibrare_Entropie.py tabele --benigne …
+--upx … --transformari …` din `Malware_Lab` la `1791260`; pe copiile publicate
+ies identice. Din coloana `sha256_original` a primului CSV se poate verifica și
+amprenta lui B din pre-înregistrare.
+
 ## 1. Verdictul
 
 Regula fixată dinainte a dat:
