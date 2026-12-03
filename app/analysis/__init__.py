@@ -14,6 +14,7 @@ Părțile
     params.py       numerele: θ, ponderile, α, pragurile indicatorilor
     indicators.py   tabelul indicatorilor și al grupurilor; vector → aprins/stins
     interval.py     unitățile de scor, marginile, decizia
+    version.py      numărul declarat și amprenta codului
 
 API-ul
 ------
@@ -27,6 +28,7 @@ from typing import Tuple, Union
 from app.analysis.indicators import INDICATORS, evaluate
 from app.analysis.interval import Decision, Interval, State, compute_interval, decide
 from app.analysis.params import ORACLE, EngineParams
+from app.analysis.version import EngineVersion, current_version
 from pdp.schema import FLAG_TRUNCATED, FLAG_UNREADABLE, Family, T1Vector
 
 # Ce spune antetul vectorului despre fișier, pentru explicație. Nu schimbă
@@ -43,6 +45,7 @@ class Judgement:
     decision: Decision
     lit: Tuple[str, ...]        # indicatorii aprinși, membrii grupurilor fiecare
     notes: Tuple[str, ...]      # observațiile din antet
+    engine: EngineVersion       # cine a judecat: cheia verdictului, PROTOCOL §3.6
 
 
 def judge(
@@ -73,12 +76,14 @@ def judge(
         decision=decide(interval, params.theta, can_escalate),
         lit=tuple(indicator.id for indicator in INDICATORS if states[indicator.id]),
         notes=notes,
+        engine=current_version(),
     )
 
 
 __all__ = [
     "Decision",
     "EngineParams",
+    "EngineVersion",
     "Interval",
     "Judgement",
     "NOTE_TRUNCATED",
