@@ -4,7 +4,85 @@ Motorul de analiză al protocolului de divulgare progresivă.
 
 Judecă un fișier după regulile din contracts/PROTOCOL.md §3–§4: indicatorii,
 grupurile, scorul, intervalul și decizia pe treaptă. Nu citește fișiere și nu
-rulează YARA; primește vectorul T1 decodat de pdp.decode_vector.
+rulează YARA; primește vectorul T1 decodat de pdp.decode_vector și, separat,
+starea grupului yara.
 
 Stă doar pe server și pe gazdă, nu pe agent.
+
+Părțile
+-------
+    params.py       numerele: θ, ponderile, α, pragurile indicatorilor
+    indicators.py   tabelul indicatorilor și al grupurilor; vector → aprins/stins
+    interval.py     unitățile de scor, marginile, decizia
+
+API-ul
+------
+    judge(vector, yara=None, params=ORACLE, alpha=1, can_escalate=True) -> Judgement
 """
+
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Tuple, Union
+
+from app.analysis.indicators import INDICATORS, evaluate
+from app.analysis.interval import Decision, Interval, State, compute_interval, decide
+from app.analysis.params import ORACLE, EngineParams
+from pdp.schema import FLAG_TRUNCATED, FLAG_UNREADABLE, Family, T1Vector
+
+# Ce spune antetul vectorului despre fișier, pentru explicație. Nu schimbă
+# scorul: un bloc necitibil și-a stins deja indicatorii în indicators.py.
+NOTE_UNREADABLE = "structura_necitibila"
+NOTE_TRUNCATED = "fisier_trunchiat"
+
+
+@dataclass(frozen=True)
+class Judgement:
+    family: Family
+    params: EngineParams
+    interval: Interval
+    decision: Decision
+    lit: Tuple[str, ...]        # indicatorii aprinși, membrii grupurilor fiecare
+    notes: Tuple[str, ...]      # observațiile din antet
+
+
+def judge(
+    vector: T1Vector,
+    yara: State = None,
+    params: EngineParams = ORACLE,
+    alpha: Union[Fraction, int] = 1,
+    can_escalate: bool = True,
+) -> Judgement:
+    """Scorul, intervalul și decizia pentru un vector T1.
+
+    yara e starea grupului yara: None cât timp regulile n-au rulat (la T1
+    mereu), True sau False după ce au rulat. can_escalate îl dă mașina de
+    stări: dacă politica mai permite o treaptă care poate îngusta intervalul.
+    """
+    states = evaluate(vector)
+    interval = compute_interval(states, yara, params, alpha)
+
+    notes = tuple(
+        note for flag, note in ((FLAG_UNREADABLE, NOTE_UNREADABLE), (FLAG_TRUNCATED, NOTE_TRUNCATED))
+        if vector.has_flag(flag)
+    )
+
+    return Judgement(
+        family=vector.family,
+        params=params,
+        interval=interval,
+        decision=decide(interval, params.theta, can_escalate),
+        lit=tuple(indicator.id for indicator in INDICATORS if states[indicator.id]),
+        notes=notes,
+    )
+
+
+__all__ = [
+    "Decision",
+    "EngineParams",
+    "Interval",
+    "Judgement",
+    "NOTE_TRUNCATED",
+    "NOTE_UNREADABLE",
+    "ORACLE",
+    "judge",
+]
