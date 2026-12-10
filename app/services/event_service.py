@@ -9,7 +9,7 @@ ar face amândouă ar fi imposibil de citit fără să deschizi SQLite.
 
 from datetime import datetime, timezone
 from threading import Lock
-from typing import List, Dict, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.schemas.event import EventCreateRequest
 from app.services import (
@@ -91,15 +91,23 @@ def create_event(event: EventCreateRequest, body_bytes: Optional[int] = None) ->
     raporta altă dispoziție decât cea persistată — același eveniment cu două
     adevăruri, iar „câte s-au închis la T0" n-ar mai putea fi reconstruit.
 
-    Consultarea de la o retransmisie e deci muncă aruncată. Se putea evita
-    căutând întâi duplicatul, dar între căutare și inserare ar încăpea o a doua
-    cerere — aceeași fereastră pe care `ON CONFLICT` există s-o închidă. O
-    căutare în plus e mai ieftină decât o cursă.
+    Consultarea de la o retransmisie e deci muncă aruncată: duplicatul se caută
+    în depozit, sub lacătul scrierii, iar o căutare făcută aici, înainte, ar lăsa
+    între ea și inserare loc pentru o a doua cerere.
+
+    Prevalența și banda NU se calculează aici, ci în `complete`, pe care
+    depozitul îl cheamă în tranzacția evenimentului. Vederea, evenimentul și
+    decizia se confirmă deci împreună sau deloc: o inserare picată nu lasă în
+    registru un conținut pe care următoarea sosire să-l moștenească fără ca
+    cineva să-l fi escaladat, iar o retransmisie nu atinge registrul.
     """
     run_id = measurement_run.current_run_id()
 
     reputation = reputation_disposition.for_event(event.sha256, run_id)
-    observed = prevalence.observe(event.sha256, event.agent_id, run_id)
+
+    # Poziția de plecare, înaintea oricărei vederi a rulării.
+    if event.sha256 is not None:
+        prevalence.record_baseline_once(run_id)
 
     new_event = {
         "agent_id": event.agent_id,
@@ -113,7 +121,7 @@ def create_event(event: EventCreateRequest, body_bytes: Optional[int] = None) ->
         "measurements": event.measurements.model_dump() if event.measurements else None,
         "disclosure": event.disclosure.model_dump() if event.disclosure else None,
         "reputation": reputation,
-        "prevalence": observed[0] if observed is not None else None,
+        "prevalence": None,
         "description": event.description,
         "occurred_at": event.occurred_at,
         "received_at": utc_now(),
@@ -121,15 +129,18 @@ def create_event(event: EventCreateRequest, body_bytes: Optional[int] = None) ->
         "status": "received",
     }
 
-    # Banda minimă (P2.6): decizia din dispoziția și prevalența de mai sus, deci
-    # din cele ale PRIMEI sosiri — la o retransmisie depozitul nu scrie rândul a
-    # doua oară. Stă în `event_band`, nu în payload: payload-ul e răspunsul rutei,
-    # iar forma deciziei pe fir e `next_action`, care rămâne "none".
-    band = uncertainty_band.for_event(
-        reputation, observed[1] if observed is not None else None
-    )
+    def complete(sighting: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[dict]]:
+        # Banda minimă (P2.6): decizia din dispoziția și prevalența PRIMEI
+        # sosiri. Stă în `event_band`, nu în payload: payload-ul e răspunsul
+        # rutei, iar forma deciziei pe fir e `next_action`, care rămâne "none".
+        return (
+            {**new_event, "prevalence": prevalence.block(sighting)},
+            uncertainty_band.for_event(reputation, sighting["prior_sighting"]),
+        )
 
-    stored = event_store.insert_event(new_event, body_bytes=body_bytes, band=band)
+    stored = event_store.insert_event(
+        new_event, body_bytes=body_bytes, complete=complete
+    )
 
     # Rularea evenimentului STOCAT, nu cea curentă: la o retransmisie, cele două
     # diferă, iar cea care contează pentru atribuirea măsurătorii e rularea în

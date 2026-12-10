@@ -241,12 +241,27 @@ def disclosure_metrics(
     # are rândul; rândurile sosite între timp nu se caută. Escaladările, citite
     # ultimele, pot include evenimente mai noi decât lista, deci
     # `inherited_without_escalation` poate ieși mai mic, cât ține ingestia
-    # concurentă. Nu e o eroare de direcție: un `inherit` se poate insera înaintea
-    # escaladării de la care moștenește, când două prime vederi se suprapun, iar
-    # citirea mai târzie o găsește pe cea pe care lista n-o avea încă.
+    # concurentă. O escaladare nu poate însă lipsi din cauza ordinii: vederea se
+    # scrie în aceeași tranzacție cu decizia, deci un `inherit` găsește mereu în
+    # bază evenimentul care i-a adus conținutul.
     metrics["band"] = compute_band_metrics(
         events, band_rows, event_store.escalated_hashes()
     )
+
+    # Retransmisiile care nu sunt retransmisii (METRICS.md §1.3). Se citesc din
+    # depozit, pe rularea în care au sosit, deci supraviețuiesc repornirii.
+    metrics["ingestion"] = {
+        "client_event_id_conflicts": event_store.event_id_conflicts(
+            None if scope.covers_all_runs else scope.run_id
+        ),
+        "note": (
+            "Sosirile cu un client_event_id deja stocat, dar cu alt sha256. "
+            "Agentul genereaza identificatorul odata cu hash-ul, deci o valoare "
+            "peste zero inseamna un agent stricat sau unul care minte. Evenimentul "
+            "pastrat e primul, iar hash-ul primit nu intra in registrul de "
+            "prevalenta. Se numara sosirile tuturor agentilor, nu perechile."
+        ),
+    }
 
     # Declarația de corpus stă PRIMA în răspuns, nu ultima. Cine deschide
     # rezultatul trebuie să vadă despre ce experiment e înainte să vadă cifrele;

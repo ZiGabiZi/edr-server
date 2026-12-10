@@ -20,12 +20,11 @@ Golurile, ca la §2.1:
     `hashed_events_without_band` — evenimente cu hash fără rând de bandă: scrise
     înainte de P2.6 sau cu o dispoziție pe care tabelul n-o cunoaște (numărate
     sub numele ei). `inherited_without_escalation` — `inherit` al cărui conținut
-    n-are niciun `escalate` în toată baza: prima vedere a fost `hold`, a fost
-    scrisă înainte de bandă, registrul e murdar, sau prima sosire a eșuat după
-    ce își înregistrase vederea. Ultimul caz vine din ordinea din
-    `event_service.create_event`: `prevalence.observe` face commit înainte de
-    `insert_event`, deci retransmisia unei inserări picate își vede propria
-    vedere și primește `inherit`. Moștenire fără de la cine.
+    n-are niciun `escalate` în toată baza: prima vedere a fost `hold`, s-a
+    închis la T0 sub alt instantaneu de reputație, a fost scrisă înainte de
+    bandă, sau registrul e murdar. O inserare picată nu mai e printre cauze:
+    vederea se scrie în tranzacția evenimentului (`event_store.insert_event`),
+    deci nu rămâne fără el. Moștenire fără de la cine.
 
 Ce NU se poate citi de aici:
     Criteriile de infirmare 1 (fișiere ajunse la T2) și 5 (abținerea) au aici

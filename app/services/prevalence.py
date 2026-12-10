@@ -41,7 +41,7 @@ Ce NU măsoară:
 import logging
 from datetime import datetime, timezone
 from threading import Lock
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Dict, Set
 
 from app.services import event_store
 
@@ -63,7 +63,7 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _record_baseline_once(run_id: str) -> None:
+def record_baseline_once(run_id: str) -> None:
     """
     Consemnează starea memoriei la începutul rulării (decizia M5).
 
@@ -71,6 +71,9 @@ def _record_baseline_once(run_id: str) -> None:
     început" ar include chiar evenimentul care a declanșat-o, iar prima rulare pe
     o bază goală ar raporta o poziție de plecare de un hash și un agent în loc de
     zero. Diferența e mică în cifre și totală în înțeles.
+
+    Are commit-ul ei, în afara tranzacției evenimentului: e un fapt despre
+    rulare, deci rămâne adevărat și dacă inserarea evenimentului pică după.
     """
     with _baseline_lock:
         if run_id in _baselines_recorded:
@@ -85,32 +88,20 @@ def _record_baseline_once(run_id: str) -> None:
         _baselines_recorded.add(run_id)
 
 
-def for_event(
-    sha256_hex: Optional[str], agent_id: str, run_id: str
-) -> Optional[Dict[str, Any]]:
-    """Blocul de pe fir, fără intrarea benzii. Vezi `observe`."""
-    observed = observe(sha256_hex, agent_id, run_id)
-
-    return observed[0] if observed is not None else None
-
-
-def observe(
-    sha256_hex: Optional[str], agent_id: str, run_id: str
-) -> Optional[Tuple[Dict[str, Any], bool]]:
+def block(sighting: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Înregistrează vederea și întoarce prevalența conținutului, pentru un eveniment.
+    Blocul de pe fir, din vederea înregistrată de `event_store.insert_event`.
 
-    Întoarce perechea (blocul de pe fir, `prior_sighting`). Al doilea termen e
-    intrarea benzii minime (P2.6, B5) — dacă parcul avea deja conținutul înainte
-    de evenimentul ăsta — și NU intră în bloc: blocul e contract (v9), iar
-    banda stă în afara firului.
+    Vederea poartă și `prior_sighting` — dacă parcul avea deja conținutul înainte
+    de evenimentul ăsta. E intrarea benzii minime (P2.6, B5) și NU intră în bloc:
+    blocul e contract (v9), iar banda stă în afara firului.
 
-    `None` când evenimentul n-are hash: fără conținut identificat nu există nimic
+    Un eveniment fără hash n-are bloc: fără conținut identificat nu există nimic
     de numărat, iar o prevalență pusă acolo ar fi o afirmație despre un fișier pe
     care nimeni nu l-a identificat. Evenimentele de ciclu de viață cad toate aici,
     ca la `disclosure` și la `reputation`.
 
-    Numărul întors INCLUDE mașina care tocmai a raportat (M6). „Pe câte mașini se
+    Numărul INCLUDE mașina care tocmai a raportat (M6). „Pe câte mașini se
     știe că există conținutul ăsta" — iar mașina care tocmai l-a raportat e una
     dintre ele. Primul endpoint primește `1`, niciodată `0`; un zero n-ar putea fi
     deosebit de „n-a fost numărat".
@@ -119,27 +110,11 @@ def observe(
     se poate citi: trei mașini înseamnă altceva într-un parc de cinci decât în
     unul de cinci sute.
     """
-    if sha256_hex is None:
-        return None
-
-    # Poziția de plecare, înaintea oricărei scrieri a rulării.
-    _record_baseline_once(run_id)
-
-    # Decodarea, ca la reputație: forma hash-ului e garantată de validatorul din
-    # `EventCreateRequest` (v7), deci o excepție aici ar însemna că un eveniment a
-    # ajuns în serviciu fără să treacă prin schemă — presupunere ruptă, care
-    # trebuie să se audă, nu să fie îmbrăcată într-o valoare plauzibilă.
-    hash_brut = bytes.fromhex(sha256_hex)
-
-    vazut = event_store.record_and_count_sighting(hash_brut, agent_id, _utc_now())
-
-    block = {
-        "agents": vazut["agents"],
-        "park_agents": event_store.park_agents(),
-        "first_seen": vazut["first_seen"],
+    return {
+        "agents": sighting["agents"],
+        "park_agents": sighting["park_agents"],
+        "first_seen": sighting["first_seen"],
     }
-
-    return block, vazut["prior_sighting"]
 
 
 def reset_for_tests() -> None:

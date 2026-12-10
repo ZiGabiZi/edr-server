@@ -186,7 +186,13 @@ ceară niciun câmp nou și fără să creadă ceasul endpoint-ului.
 ### Ingestie idempotentă
 
 Retransmisiile aceluiași `client_event_id` nu creează duplicate, ceea ce face
-livrarea *at-least-once* a agentului sigură de folosit.
+livrarea *at-least-once* a agentului sigură de folosit. Vederea din registrul de
+prevalență, evenimentul și decizia benzii se scriu într-o singură tranzacție,
+deci o inserare picată nu lasă nimic în urmă.
+
+Un `client_event_id` cunoscut, dar cu alt `sha256`, nu e o retransmisie: se
+păstrează primul eveniment, iar sosirea apare în jurnal și în
+`ingestion.client_event_id_conflicts`, din `GET /api/metrics/disclosure`.
 
 ### Supravegherea, nu doar prezența
 
@@ -222,6 +228,7 @@ GET /api/metrics/disclosure
 | `reputation` | dispozițiile de la T0 | §3.5 |
 | `prevalence` | pe câte mașini a văzut parcul fiecare conținut | §3.6 |
 | `band` | ce ar decide banda minimă la T0 | §3.7 |
+| `ingestion` | câte sosiri au refolosit un `client_event_id` cu alt hash | §1.3 |
 
 **Numărătorul e măsurat, nu estimat.** Agentul declară în antete câți octeți a
 pus pe fir, serverul numără ce a primit, iar raportul folosește octeții numărați
@@ -672,11 +679,6 @@ primește serverul. Blocurile `reputation` și `prevalence` din răspuns nu intr
 **Mediana și p95 per fișier.** Plicul fiecărui eveniment e consemnat de server,
 deci distribuția din `METRICS.md` 3.2 se poate calcula, dar nu se calculează
 încă.
-
-**Vederea și evenimentul în aceeași tranzacție.** Vederea se scrie în registrul
-de prevalență înaintea evenimentului. Dacă inserarea evenimentului pică,
-retransmisia își găsește propria vedere și primește `inherit`; cazul se vede în
-cifră (`inherited_without_escalation`), dar nu e prevenit.
 
 **Verificarea semantică a canalului de evenimente.** Garanția „niciun conținut pe
 canalul de evenimente" e apărată prin forma numelor de câmpuri, nu prin ce

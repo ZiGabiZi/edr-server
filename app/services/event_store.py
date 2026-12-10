@@ -105,7 +105,7 @@ import os
 import sqlite3
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 
 logger = logging.getLogger(__name__)
@@ -283,6 +283,23 @@ _SCHEMA = (
         CHECK (prior_sighting IN (0, 1))
     )
     """,
+    # Sosirile cu un `client_event_id` cunoscut, dar cu alt `sha256`.
+    #
+    # Deduplicarea păstrează rândul vechi, deci fără tabelul acesta hash-ul al
+    # doilea n-ar lăsa nicio urmă: agentul primește 200 cu evenimentul dintâi.
+    # `event_id` e al evenimentului păstrat, `run_id` și `agent_id` sunt ale
+    # sosirii, iar `sha256` e cel primit (NULL dacă a venit fără hash).
+    """
+    CREATE TABLE IF NOT EXISTS event_id_conflicts (
+        conflict_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id          TEXT NOT NULL,
+        received_at     TEXT NOT NULL,
+        client_event_id TEXT NOT NULL,
+        event_id        INTEGER NOT NULL,
+        agent_id        TEXT NOT NULL,
+        sha256          TEXT
+    )
+    """,
 )
 
 
@@ -300,6 +317,20 @@ _INSERT_EVENT_BAND = """
     INSERT INTO event_band (event_id, policy, decision, prior_sighting)
     VALUES (?, ?, ?, ?)
 """
+
+
+_INSERT_EVENT_ID_CONFLICT = """
+    INSERT INTO event_id_conflicts
+        (run_id, received_at, client_event_id, event_id, agent_id, sha256)
+    VALUES (?, ?, ?, ?, ?, ?)
+"""
+
+
+# Ce primește `insert_event` ca să încheie un eveniment cu hash: din prevalența
+# citită în tranzacție, evenimentul de stocat și rândul benzii.
+Completion = Callable[
+    [Dict[str, Any]], Tuple[Dict[str, Any], Optional[Dict[str, Any]]]
+]
 
 
 class EventStoreError(RuntimeError):
@@ -384,10 +415,25 @@ def _row_to_event(event_id: int, payload: str) -> Dict[str, Any]:
 def insert_event(
     event: Dict[str, Any],
     body_bytes: Optional[int] = None,
-    band: Optional[Dict[str, Any]] = None,
+    complete: Optional[Completion] = None,
 ) -> Dict[str, Any]:
     """
     Persistă un eveniment și îi întoarce forma stocată, cu event_id din bază.
+
+    Tot ce lasă în urmă o primă sosire — vederea din registrul de prevalență,
+    evenimentul, plicul și decizia benzii — se scrie într-o SINGURĂ tranzacție,
+    sub același lacăt. Cât vederea avea commit-ul ei, înaintea evenimentului, o
+    inserare picată lăsa în registru un conținut fără eveniment, iar următoarea
+    sosire a lui, retransmisie sau altă mașină, primea `inherit` fără ca cineva
+    să-l fi escaladat.
+
+    `complete` există fiindcă decizia depinde de ce se citește înăuntrul
+    tranzacției. Se cheamă numai pentru un eveniment nou cu `sha256`, primește
+    prevalența de după vedere (`agents`, `park_agents`, `first_seen`,
+    `prior_sighting`) și întoarce evenimentul de stocat și rândul benzii
+    (`policy`, `decision`, `prior_sighting`) sau `None`. Rulează cu lacătul
+    DEȚINUT: nu are voie să cheme depozitul, fiindcă `_lock` nu e reentrant.
+    Fără `complete` nu se înregistrează nicio vedere.
 
     `body_bytes` e plicul de pe fir: octeții corpului cererii care a adus
     evenimentul. Se consemnează în `event_wire`, nu în payload, și NUMAI când
@@ -397,18 +443,19 @@ def insert_event(
     pară cel mult mai scump, niciodată mai ieftin. `None` sau zero — corp fără
     dimensiune declarată — nu lasă niciun rând, iar metrica raportează golul.
 
-    `band` e decizia benzii minime (`policy`, `decision`, `prior_sighting`).
-    Se consemnează în `event_band`, tot numai la prima inserare și în aceeași
-    tranzacție: la o retransmisie rămâne decizia primei sosiri, luată din
-    dispoziția și prevalența primei sosiri (M9). `None` — eveniment fără hash
-    sau cu o dispoziție pe care banda n-o cunoaște — nu lasă niciun rând.
-
-    Dacă `client_event_id` există deja, NU se scrie nimic și se întoarce
-    evenimentul care era deja acolo — aceeași semantică de idempotență ca
-    înainte, mutată însă din dicționarul de memorie în constrângerea UNIQUE.
-    ON CONFLICT țintește explicit acea constrângere: un INSERT OR IGNORE ar fi
+    Dacă `client_event_id` există deja, se întoarce evenimentul care era deja
+    acolo, neschimbat, iar registrul de prevalență nu se atinge: o retransmisie
+    nu e o vedere nouă. Deduplicarea se caută ÎNTÂI, sub același lacăt cu
+    scrierea, deci nu lasă o fereastră între căutare și inserare. ON CONFLICT
+    rămâne dedesubt pentru ce nu acoperă lacătul, un al doilea proces pe aceeași
+    bază; țintește explicit constrângerea, fiindcă un INSERT OR IGNORE ar fi
     înghițit la fel de tăcut și o violare de NOT NULL, adică un eveniment
     pierdut fără nicio urmă.
+
+    Un `client_event_id` cunoscut, dar cu ALT `sha256`, nu e o retransmisie:
+    agentul generează identificatorul odată cu hash-ul, deci e un agent stricat
+    sau unul care minte. Se întoarce tot rândul vechi, dar sosirea rămâne în
+    `event_id_conflicts` și în jurnal.
 
     Deduplicarea e GLOBALĂ, peste toate rulările, nu în interiorul rulării
     curente. Ea descrie firul, nu experimentul: o retransmisie e același
@@ -416,64 +463,173 @@ def insert_event(
     goli din greșeală o măsurătoare repetată, pentru că agentul generează un
     uuid4 nou la fiecare detecție.
     """
-    payload = json.dumps(event, ensure_ascii=False, default=str)
-    parameters = (
-        event["run_id"],
-        event["agent_id"],
-        event.get("client_event_id"),
-        event["received_at"],
-        payload,
-    )
+    client_event_id = event.get("client_event_id")
 
     with _lock:
         connection = _connection_locked()
 
         try:
-            cursor = connection.execute(_INSERT_EVENT, parameters)
+            existing = _event_by_client_id_locked(connection, client_event_id)
 
-            # În aceeași tranzacție: un eveniment stocat fără plicul lui ar
-            # arăta ca unul de dinainte de event_wire, iar golul raportat ar
-            # descrie o cădere a depozitului ca pe o limită a istoricului.
-            if cursor.rowcount == 1 and body_bytes:
-                connection.execute(
-                    _INSERT_EVENT_WIRE, (cursor.lastrowid, int(body_bytes))
+            if existing is None:
+                stored = _insert_new_event_locked(
+                    connection, event, body_bytes, complete
                 )
 
-            if cursor.rowcount == 1 and band is not None:
+                if stored is not None:
+                    connection.commit()
+                    return stored
+
+                # Alt proces a inserat același identificator după căutarea de
+                # mai sus. Vederea de acum e a unei retransmisii, deci se anulează.
+                connection.rollback()
+                existing = _event_by_client_id_locked(connection, client_event_id)
+
+            if existing is None:
+                # Nu s-a inserat nimic și nici nu se găsește un rând care să
+                # explice de ce. Singura cauză plauzibilă ar fi o ștergere
+                # concurentă, adică o presupunere ruptă — de raportat, nu de
+                # întors ca None către rută.
+                raise EventStoreError(
+                    "The insert was skipped as a duplicate, but no existing event "
+                    "carries that client_event_id"
+                )
+
+            conflict = not _same_content(existing.get("sha256"), event.get("sha256"))
+
+            if conflict:
                 connection.execute(
-                    _INSERT_EVENT_BAND,
+                    _INSERT_EVENT_ID_CONFLICT,
                     (
-                        cursor.lastrowid,
-                        band["policy"],
-                        band["decision"],
-                        1 if band["prior_sighting"] else 0,
+                        event["run_id"],
+                        event["received_at"],
+                        client_event_id,
+                        existing["event_id"],
+                        event["agent_id"],
+                        event.get("sha256"),
                     ),
                 )
-
-            connection.commit()
-        except sqlite3.Error as error:
+                connection.commit()
+        except BaseException as error:
+            # Orice excepție, nu doar cele SQLite: conexiunea e comună, deci o
+            # tranzacție lăsată deschisă ar fi confirmată de următorul commit al
+            # altcuiva, cu tot cu vederea evenimentului care n-a mai ajuns.
             connection.rollback()
-            raise EventStoreError(f"Could not store event: {error}") from error
 
-        if cursor.rowcount == 1:
-            stored = dict(event)
-            stored["event_id"] = cursor.lastrowid
-            return stored
+            if isinstance(error, sqlite3.Error):
+                raise EventStoreError(f"Could not store event: {error}") from error
 
-        existing = _event_by_client_id_locked(
-            connection, event.get("client_event_id")
-        )
+            raise
 
-    if existing is None:
-        # Nu s-a inserat nimic și nici nu se găsește un rând care să explice de
-        # ce. Singura cauză plauzibilă ar fi o ștergere concurentă, adică o
-        # presupunere ruptă — de raportat, nu de întors ca None către rută.
-        raise EventStoreError(
-            "The insert was skipped as a duplicate, but no existing event "
-            "carries that client_event_id"
+    if conflict:
+        # `%r`, fiindcă identificatorii vin de la agent: un sfârșit de linie în
+        # ei ar fabrica o linie de jurnal.
+        logger.warning(
+            "Event %d was sent again with a different sha256 (client_event_id=%r, "
+            "stored agent=%r sha256=%r, received agent=%r sha256=%r). The stored "
+            "event was kept and the received hash was not recorded as a sighting.",
+            existing["event_id"],
+            client_event_id,
+            existing.get("agent_id"),
+            existing.get("sha256"),
+            event["agent_id"],
+            event.get("sha256"),
         )
 
     return existing
+
+
+def _insert_new_event_locked(
+    connection: sqlite3.Connection,
+    event: Dict[str, Any],
+    body_bytes: Optional[int],
+    complete: Optional[Completion],
+) -> Optional[Dict[str, Any]]:
+    """
+    Scrie vederea, evenimentul, plicul și banda, FĂRĂ commit. Cere _lock deținut.
+
+    `None` dacă inserarea a fost sărită ca duplicat.
+    """
+    band: Optional[Dict[str, Any]] = None
+    digest = event.get("sha256")
+
+    if digest is not None and complete is not None:
+        # Forma hash-ului e garantată de validatorul din `EventCreateRequest`
+        # (v7), deci o excepție aici ar însemna că un eveniment a ajuns în
+        # serviciu fără să treacă prin schemă — presupunere ruptă, care trebuie
+        # să se audă, nu să fie îmbrăcată într-o valoare plauzibilă.
+        sighting = _record_and_count_sighting_locked(
+            connection, bytes.fromhex(digest), event["agent_id"], event["received_at"]
+        )
+        event, band = complete(sighting)
+
+    cursor = connection.execute(
+        _INSERT_EVENT,
+        (
+            event["run_id"],
+            event["agent_id"],
+            event.get("client_event_id"),
+            event["received_at"],
+            json.dumps(event, ensure_ascii=False, default=str),
+        ),
+    )
+
+    if cursor.rowcount != 1:
+        return None
+
+    event_id = cursor.lastrowid
+
+    # În aceeași tranzacție: un eveniment stocat fără plicul lui ar arăta ca
+    # unul de dinainte de event_wire, iar golul raportat ar descrie o cădere a
+    # depozitului ca pe o limită a istoricului.
+    if body_bytes:
+        connection.execute(_INSERT_EVENT_WIRE, (event_id, int(body_bytes)))
+
+    if band is not None:
+        connection.execute(
+            _INSERT_EVENT_BAND,
+            (
+                event_id,
+                band["policy"],
+                band["decision"],
+                1 if band["prior_sighting"] else 0,
+            ),
+        )
+
+    return {**event, "event_id": event_id}
+
+
+def _same_content(stored: Optional[str], received: Optional[str]) -> bool:
+    """Același hash, indiferent de litere mari sau mici. Absența e și ea o valoare."""
+    if stored is None or received is None:
+        return stored is received
+
+    return stored.lower() == received.lower()
+
+
+def event_id_conflicts(run_id: Optional[str] = None) -> int:
+    """
+    Câte sosiri au purtat un `client_event_id` cunoscut, dar alt `sha256`.
+
+    Se numără sosirile, în rularea în care au venit, nu în cea a evenimentului
+    păstrat: conflictul e ceva ce s-a întâmplat acum.
+    """
+    query = "SELECT COUNT(*) FROM event_id_conflicts"
+    parameters: tuple = ()
+
+    if run_id is not None:
+        query += " WHERE run_id = ?"
+        parameters = (run_id,)
+
+    with _lock:
+        connection = _connection_locked()
+
+        try:
+            (count,) = connection.execute(query, parameters).fetchone()
+        except sqlite3.Error as error:
+            raise EventStoreError(f"Could not count conflicts: {error}") from error
+
+    return count
 
 
 def _event_by_client_id_locked(
@@ -831,11 +987,14 @@ def run_snapshot(run_id: str) -> Optional[Dict[str, Any]]:
     return consemnate[0] if consemnate else None
 
 
-def record_and_count_sighting(
-    sha256: bytes, agent_id: str, seen_at: str
+def _record_and_count_sighting_locked(
+    connection: sqlite3.Connection, sha256: bytes, agent_id: str, seen_at: str
 ) -> Dict[str, Any]:
     """
     Consemnează că mașina asta a văzut conținutul ăsta, apoi întoarce prevalența.
+
+    Cere _lock deținut și NU face commit: vederea aparține evenimentului care a
+    adus-o, deci se confirmă sau se anulează odată cu el (`insert_event`).
 
     Scrierea și citirea stau în ACEEAȘI funcție și sub același lacăt, deliberat.
     Decizia M6 — se înregistrează întâi, se citește după, deci endpoint-ul care
@@ -849,42 +1008,33 @@ def record_and_count_sighting(
     distincția e chiar diferența dintre „fișierul e răspândit în parc" și „o
     mașină îl rescrie des".
     """
-    hash_brut = bytes(sha256)
+    # „Văzut înainte în parc" (P2.6, B5): există vreun rând pentru conținut
+    # ÎNAINTE de inserarea de acum, indiferent de mașină. Nu se poate deduce din
+    # `agents == 1` după inserare: a doua vedere a aceluiași conținut pe ACEEAȘI
+    # mașină tot 1 dă, deci banda ar escalada de două ori același conținut.
+    # Citit sub același lacăt cu scrierea, ca două cereri simultane să nu creadă
+    # amândouă că sunt prima vedere.
+    prior = connection.execute(
+        "SELECT 1 FROM prevalence WHERE sha256 = ? LIMIT 1", (sha256,)
+    ).fetchone()
 
-    with _lock:
-        connection = _connection_locked()
+    connection.execute(
+        "INSERT INTO prevalence (sha256, agent_id, first_seen, last_seen) "
+        "VALUES (?, ?, ?, ?) "
+        "ON CONFLICT (sha256, agent_id) DO UPDATE SET "
+        "last_seen = excluded.last_seen",
+        (sha256, agent_id, seen_at, seen_at),
+    )
 
-        try:
-            # „Văzut înainte în parc" (P2.6, B5): există vreun rând pentru
-            # conținut ÎNAINTE de inserarea de acum, indiferent de mașină. Nu se
-            # poate deduce din `agents == 1` după inserare: a doua vedere a
-            # aceluiași conținut pe ACEEAȘI mașină tot 1 dă, deci banda ar
-            # escalada de două ori același conținut. Citit sub același lacăt cu
-            # scrierea, ca două cereri simultane să nu creadă amândouă că sunt
-            # prima vedere.
-            prior = connection.execute(
-                "SELECT 1 FROM prevalence WHERE sha256 = ? LIMIT 1", (hash_brut,)
-            ).fetchone()
-
-            connection.execute(
-                "INSERT INTO prevalence (sha256, agent_id, first_seen, last_seen) "
-                "VALUES (?, ?, ?, ?) "
-                "ON CONFLICT (sha256, agent_id) DO UPDATE SET "
-                "last_seen = excluded.last_seen",
-                (hash_brut, agent_id, seen_at, seen_at),
-            )
-            connection.commit()
-
-            row = connection.execute(
-                "SELECT COUNT(*), MIN(first_seen) FROM prevalence WHERE sha256 = ?",
-                (hash_brut,),
-            ).fetchone()
-        except sqlite3.Error as error:
-            raise EventStoreError(f"Could not record a sighting: {error}") from error
+    agents, first_seen = connection.execute(
+        "SELECT COUNT(*), MIN(first_seen) FROM prevalence WHERE sha256 = ?",
+        (sha256,),
+    ).fetchone()
 
     return {
-        "agents": row[0],
-        "first_seen": row[1],
+        "agents": agents,
+        "park_agents": _park_agents_locked(connection),
+        "first_seen": first_seen,
         "prior_sighting": prior is not None,
     }
 
@@ -917,11 +1067,13 @@ def park_agents() -> int:
     scădea fără ca parcul să se micșoreze.
     """
     with _lock:
-        connection = _connection_locked()
+        return _park_agents_locked(_connection_locked())
 
-        (count,) = connection.execute(
-            "SELECT COUNT(DISTINCT agent_id) FROM prevalence"
-        ).fetchone()
+
+def _park_agents_locked(connection: sqlite3.Connection) -> int:
+    (count,) = connection.execute(
+        "SELECT COUNT(DISTINCT agent_id) FROM prevalence"
+    ).fetchone()
 
     return count
 

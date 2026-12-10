@@ -277,21 +277,133 @@ def test_the_decision_never_reaches_the_wire(client, registered_agent_id, instan
 
 
 def test_an_inheritance_with_nobody_to_inherit_from_is_counted(
-    client, registered_agent_id, instantaneu
+    client, registered_agent_id, instantaneu, monkeypatch
 ):
     """
-    Registrul știe conținutul, dar niciun eveniment nu l-a escaladat — o
-    sesiune de depanare, o primă vedere `hold`. `inherit` rămâne decizia
-    tabelului, iar golul se vede în cifră, nu se repară tăcut.
+    Registrul știe conținutul, dar niciun eveniment nu l-a escaladat: prima
+    vedere a căzut cât depozitul de reputație nu răspundea. `inherit` rămâne
+    decizia tabelului, iar golul se vede în cifră, nu se repară tăcut.
     """
-    event_store.record_and_count_sighting(
-        NECUNOSCUT, "agent-de-depanare", "2026-11-01T00:00:00+00:00"
+    with monkeypatch.context() as pana:
+        pana.setattr(
+            reputation_disposition,
+            "for_event",
+            lambda sha256, run_id: {
+                "disposition": reputation_disposition.REPUTATION_UNAVAILABLE
+            },
+        )
+        _fisier(client, registered_agent_id, NECUNOSCUT, "evt-1")
+
+    _fisier(client, registered_agent_id, NECUNOSCUT, "evt-2")
+
+    assert _decizii() == [band.HOLD, band.INHERIT]
+    assert _banda(client)["inherited_without_escalation"] == 1
+
+
+# ── Vederea și evenimentul, împreună sau deloc ───────────────────────────────
+
+def _strica_inserarea(tabel):
+    """
+    Face ca orice inserare în `tabel` să pice, ca pe un disc plin.
+
+    Eroarea vine din SQLite, nu dintr-o funcție înlocuită: ce se verifică e
+    tranzacția, iar ea trebuie să fi scris deja vederea când cade.
+    """
+    event_store._connection.execute(
+        f"CREATE TEMP TRIGGER pana BEFORE INSERT ON main.{tabel} "
+        "BEGIN SELECT RAISE(ABORT, 'pana simulata'); END"
     )
+
+
+def _repara_inserarea():
+    event_store._connection.execute("DROP TRIGGER temp.pana")
+
+
+@pytest.mark.parametrize("tabel", ["events", "event_wire", "event_band"])
+@pytest.mark.parametrize("cine", ["acelasi agent", "alta masina"])
+def test_a_failed_insert_leaves_no_sighting_to_inherit_from(
+    client, registered_agent_id, instantaneu, tabel, cine
+):
+    """
+    O inserare picată nu lasă vederea în registru. Altfel următoarea sosire a
+    conținutului, retransmisie sau altă mașină, primește `inherit` deși nimeni
+    nu l-a escaladat, iar cu T1 ar rămâne fără verdict.
+    """
+    al_doilea = _inroleaza(client, "agent-2")
+
+    _strica_inserarea(tabel)
+    with pytest.raises(event_store.EventStoreError, match="pana simulata"):
+        _fisier(client, registered_agent_id, NECUNOSCUT, "evt-1")
+    _repara_inserarea()
+
+    # Conexiunea e comună: o tranzacție lăsată deschisă ar fi confirmată aici,
+    # de commit-ul altei scrieri.
+    event_store.register_run("alta-scriere", "test", "2026-12-11T00:00:00+00:00")
+
+    assert event_store.count_events() == 0
+    assert event_store.prevalence_of(NECUNOSCUT)["agents"] == 0
+
+    if cine == "acelasi agent":
+        _fisier(client, registered_agent_id, NECUNOSCUT, "evt-1")
+    else:
+        _fisier(client, al_doilea, NECUNOSCUT, "evt-2")
+
+    assert _decizii() == [band.ESCALATE]
+    assert _banda(client)["inherited_without_escalation"] == 0
+
+
+def test_an_error_outside_sqlite_also_undoes_the_sighting(
+    client, registered_agent_id, instantaneu, monkeypatch
+):
+    """Decizia se ia în tranzacție, deci și o eroare a ei trebuie s-o anuleze."""
+    def cade(*_):
+        raise RuntimeError("banda a cazut")
+
+    with monkeypatch.context() as pana:
+        pana.setattr(band, "for_event", cade)
+        with pytest.raises(RuntimeError, match="banda a cazut"):
+            _fisier(client, registered_agent_id, NECUNOSCUT, "evt-1")
 
     _fisier(client, registered_agent_id, NECUNOSCUT, "evt-1")
 
-    assert _decizii() == [band.INHERIT]
-    assert _banda(client)["inherited_without_escalation"] == 1
+    assert _decizii() == [band.ESCALATE]
+
+
+def test_a_reused_client_event_id_cannot_plant_a_sighting(
+    client, registered_agent_id, instantaneu
+):
+    """
+    Un agent compromis retrimite un identificator vechi cu hash-ul fișierului pe
+    care vrea să-l ascundă. Primește evenimentul dintâi, iar hash-ul nu ajunge în
+    registru, deci prima mașină care îl raportează cu adevărat îl escaladează.
+    """
+    al_doilea = _inroleaza(client, "agent-2")
+
+    _fisier(client, registered_agent_id, SOFTWARE, "evt-1")
+    raspuns = _fisier(client, registered_agent_id, NECUNOSCUT, "evt-1")
+
+    assert raspuns.json()["event"]["sha256"] == SOFTWARE.hex()
+    assert event_store.prevalence_of(NECUNOSCUT)["agents"] == 0
+
+    _fisier(client, al_doilea, NECUNOSCUT, "evt-2")
+
+    assert _decizii() == [band.CLOSE_KNOWN, band.ESCALATE]
+
+
+def test_a_retransmission_does_not_refresh_the_registry(
+    client, registered_agent_id, instantaneu
+):
+    """O retransmisie nu e o vedere nouă, deci `last_seen` rămâne al primei sosiri."""
+    def last_seen():
+        return event_store._connection.execute(
+            "SELECT last_seen FROM prevalence"
+        ).fetchall()
+
+    prima = _fisier(client, registered_agent_id, NECUNOSCUT, "evt-1")
+    intai = last_seen()
+    _fisier(client, registered_agent_id, NECUNOSCUT, "evt-1")
+
+    assert intai == last_seen() == [(prima.json()["event"]["received_at"],)]
 
 
 # ── Cifra publicată ──────────────────────────────────────────────────────────
