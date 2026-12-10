@@ -403,9 +403,15 @@ def compute_disclosure_metrics(
             "disclosure_outside_file_events": disclosure_outside_file_events,
             "content_bytes_without_tier": content_bytes_without_tier,
             "note": (
-                "Fisierele fara hash reusit nu au file_size, deci nu intra in "
-                "numitor. Sub always-upload ar fi fost totusi urcate: numitorul "
-                "e o subestimare, iar raportul e prin urmare pesimist. "
+                "Evenimentele de fisier intra in numitor doar cu hash_status ok "
+                "si file_size valid. Cele cu alt hash_status se numara aici, pe "
+                "status, chiar daca dimensiunea lor e cunoscuta: la too_large "
+                "agentul trimite file_size din stat(), dar nu amprenteaza fisierul. "
+                "file_events_without_size e numele istoric al acestui total: "
+                "numara excluderile dupa hash_status, iar un eveniment ok fara "
+                "file_size apare la by_hash_status.ok. Sub always-upload ar fi "
+                "fost totusi urcate: numitorul e o subestimare, iar raportul e "
+                "prin urmare pesimist. "
                 "file_events_without_tier numara separat evenimentele de fisier "
                 "care au divulgat metadate fara sa poata fi atribuite unei "
                 "trepte — gol de atribuire, nu de dimensiune. "

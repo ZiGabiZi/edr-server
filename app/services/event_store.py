@@ -61,10 +61,16 @@ Un singur proces — declarat, nu presupus (decizia D3):
     fără WAL, citirea aceea ar bloca ingestia de evenimente exact în timpul unei
     măsurători.
 
-De ce synchronous=FULL aici, deși coada agentului folosește NORMAL:
+De ce synchronous=FULL aici, ca și în coada agentului:
     Oglinda cu edr-agent/services/event_spool.py e deliberată, dar nu oarbă.
-    Acolo, un eveniment pierdut la o cădere de curent se retrimite: coada e
-    at-least-once și evenimentul e încă în ea până la confirmare. Aici nu mai
+    În modul WAL, NORMAL sincronizează jurnalul pe disc doar la checkpoint, nu
+    la fiecare commit: baza rămâne întreagă, dar după o pană de curent sau un
+    crash al sistemului de operare ultimele tranzacții confirmate se pot anula.
+    Coada agentului a folosit inițial NORMAL și a trecut pe FULL din cauza
+    asta: o ștergere anulată doar retrimite evenimentul, iar `client_event_id
+    UNIQUE` refuză dublura, dar o adăugare anulată e o pierdere tăcută.
+    Detecția s-a încheiat deja, iar `client_event_id` e un UUID aleator, deci
+    serverul nu poate vedea golul. Aici nu mai
     există a doua copie — agentul șterge după confirmare, deci serverul e
     singurul loc unde mai stă. Coada tăiată de o cădere de curent ar micșora
     tăcut numărătorul unei măsurători, adică exact felul de eroare împotriva
