@@ -187,11 +187,25 @@ def test_the_ratio_is_sent_over_always_upload():
 
     # Numitorul e conținut + plic, deci strict mai mare decât fișierul singur.
     assert denominator > 1_000_000
-    # round(..., 6) e al metricii, nu al testului: raportul se publică rotunjit.
+    # Rotunjirea e a metricii, nu a testului: raportul se publică cu patru
+    # cifre semnificative (METRICS.md §3.3).
     assert metrics["ratio"]["sent_over_always_upload"] == pytest.approx(
-        round(sent / denominator, 6), rel=1e-9
+        float(f"{sent / denominator:.4g}"), rel=1e-9
     )
     assert metrics["ratio"]["bytes_saved"] == denominator - sent
+
+
+def test_a_tiny_positive_ratio_is_not_published_as_zero():
+    """
+    Cu șase zecimale fixe, un fișier de 2 GB dădea 0.0: exact cifra unui
+    protocol care n-a trimis nimic. Cu cifre semnificative rămâne pozitiv.
+    """
+    metrics = compute_disclosure_metrics([_file_event("mare.iso", 2_000_000_000)])
+
+    ratio = metrics["ratio"]["sent_over_always_upload"]
+    exact = metrics["progressive"]["total_bytes"] / metrics["always_upload"]["bytes"]
+    assert 0 < ratio < 1e-6
+    assert ratio == pytest.approx(exact, rel=1e-3)
 
 
 def test_an_empty_denominator_yields_no_ratio_rather_than_zero():

@@ -91,7 +91,7 @@ class TestTheDenominatorUsesTheRulerOfTheNumerator:
         assert metrics["always_upload"]["envelope_source"] == "measured"
         assert metrics["always_upload"]["envelope_bytes"] == 490
         assert metrics["always_upload"]["bytes"] == 900 + 490
-        assert metrics["ratio"]["sent_over_always_upload"] == pytest.approx(0.352518)
+        assert metrics["ratio"]["sent_over_always_upload"] == pytest.approx(0.3525)
 
     def test_the_estimated_numerator_keeps_the_reserialized_envelope(self):
         # Plicurile măsurate există, dar numărătorul e estimat: rigla
@@ -337,5 +337,5 @@ class TestThroughTheRoute:
         assert body["always_upload"]["envelope_source"] == "measured"
         assert body["always_upload"]["envelope_bytes"] == sent
         assert body["ratio"]["sent_over_always_upload"] == pytest.approx(
-            round(sent / (900 + sent), 6)
+            float(f"{sent / (900 + sent):.4g}")
         )

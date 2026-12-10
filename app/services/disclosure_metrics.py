@@ -81,6 +81,16 @@ _HASHED_OK = "ok"
 _FILE_MARKER = "file_path"
 
 
+# Raportul și cotele se publică cu cifre semnificative, nu cu zecimale fixe.
+# Cu șase zecimale, un raport sub 5e-7 ieșea 0.0, adică un rezultat perfect,
+# iar raportul din r2 (3,645e-5) păstra doar două cifre (METRICS.md §3.3).
+_SIGNIFICANT_DIGITS = 4
+
+
+def _significant(value: float) -> float:
+    return float(f"{value:.{_SIGNIFICANT_DIGITS}g}")
+
+
 def _is_file_event(event: Dict[str, Any]) -> bool:
     return bool(event.get(_FILE_MARKER))
 
@@ -377,7 +387,7 @@ def compute_disclosure_metrics(
             # None, nu zero, când numitorul e gol: un raport fără numitor e o
             # afirmație fără suport, iar zero ar fi arătat ca un rezultat bun.
             "sent_over_always_upload": (
-                round(total_sent / always_upload_bytes, 6)
+                _significant(total_sent / always_upload_bytes)
                 if always_upload_bytes
                 else None
             ),
@@ -478,7 +488,7 @@ def _denominator_concentration(
         return {"largest_event": None, "by_agent": {}, "note": note}
 
     def share(part: int) -> float:
-        return round(part / always_upload_bytes, 6)
+        return _significant(part / always_upload_bytes)
 
     # max() întoarce primul maxim, deci la egalitate câștigă primul eveniment
     # în ordinea depozitului: cifra rămâne aceeași la fiecare apel.

@@ -90,7 +90,7 @@ class TestTheNumeratorBecomesMeasured:
         denominator = metrics["always_upload"]["bytes"]
         assert denominator == 4096 + 400
         assert metrics["ratio"]["sent_over_always_upload"] == pytest.approx(
-            round(5_000 / denominator, 6), rel=1e-9
+            float(f"{5_000 / denominator:.4g}"), rel=1e-9
         )
         assert metrics["ratio"]["bytes_saved"] == denominator - 5_000
 
@@ -114,7 +114,7 @@ class TestCalibration:
 
         estimated = metrics["calibration"]["estimated_bytes"]
         assert metrics["calibration"]["factor"] == pytest.approx(
-            round(5_000 / estimated, 6), rel=1e-9
+            float(f"{5_000 / estimated:.4g}"), rel=1e-9
         )
 
     def test_there_is_no_factor_without_a_measurement(self):
