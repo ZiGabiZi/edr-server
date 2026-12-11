@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.schemas.event import EventCreateRequest, EventCreateResponse
+from app.schemas.event import EventCreateRequest, EventCreateResponse, EventResponse
 from app.wire_middleware import declared_body_bytes
 from app.routes.scope import RunScope, RunScopeDependency
 from app.security import authenticated_agent_id, require_identity_match
@@ -72,7 +72,7 @@ def receive_event(
     # două mecanisme de decizie în același răspuns s-ar contrazice pe tăcute.
     return EventCreateResponse(
         message="Event received successfully",
-        event=created_event,
+        event=EventResponse.model_validate(created_event),
         next_action="none",
     )
 

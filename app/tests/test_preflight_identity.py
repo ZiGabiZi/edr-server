@@ -19,6 +19,7 @@ import pytest
 
 _PATH = Path(__file__).resolve().parents[2] / "deploy" / "preflight_identity.py"
 _spec = importlib.util.spec_from_file_location("preflight_identity", _PATH)
+assert _spec is not None and _spec.loader is not None
 preflight = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(preflight)
 
@@ -104,8 +105,8 @@ class _Response(io.BytesIO):
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc):
-        return False
+    def __exit__(self, *exc) -> None:
+        return None
 
 
 def test_an_unreachable_server_is_invalid_input(monkeypatch):

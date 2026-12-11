@@ -13,6 +13,7 @@ Ce ar strica o aritmetică greșită, fără să se vadă pe un fișier anume:
 
 import random
 from fractions import Fraction
+from typing import Dict, Union
 
 import pytest
 
@@ -20,6 +21,7 @@ from app.analysis import indicators as ind
 from app.analysis import params
 from app.analysis.interval import (
     Decision,
+    State,
     compute_interval,
     decide,
     group_state,
@@ -31,7 +33,7 @@ THETA = ORACLE.theta
 
 def states(*lit, unevaluated=()):
     """Toți indicatorii stinși și evaluați, în afara celor numiți."""
-    result = {indicator.id: False for indicator in ind.INDICATORS}
+    result: Dict[str, State] = {indicator.id: False for indicator in ind.INDICATORS}
     for name in lit:
         result[name] = True
     for name in unevaluated:
@@ -39,7 +41,13 @@ def states(*lit, unevaluated=()):
     return result
 
 
-def verdict(lit, yara=False, alpha=1, variant=ORACLE, can_escalate=True):
+def verdict(
+    lit,
+    yara: State = False,
+    alpha: Union[Fraction, int] = 1,
+    variant=ORACLE,
+    can_escalate=True,
+):
     interval = compute_interval(states(*lit), yara, variant, alpha)
     return interval, decide(interval, variant.theta, can_escalate)
 
@@ -234,7 +242,7 @@ def test_the_bounds_are_always_ordered():
 
 def test_float_and_out_of_range_alpha_are_refused():
     with pytest.raises(TypeError):
-        compute_interval(states(), False, ORACLE, 0.75)
+        compute_interval(states(), False, ORACLE, 0.75)  # type: ignore[arg-type]
 
     with pytest.raises(ValueError):
         compute_interval(states(), False, ORACLE, Fraction(5, 4))

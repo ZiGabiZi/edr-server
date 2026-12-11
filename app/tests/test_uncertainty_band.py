@@ -302,6 +302,11 @@ def test_an_inheritance_with_nobody_to_inherit_from_is_counted(
 
 # ── Vederea și evenimentul, împreună sau deloc ───────────────────────────────
 
+def _conexiunea():
+    assert event_store._connection is not None
+    return event_store._connection
+
+
 def _strica_inserarea(tabel):
     """
     Face ca orice inserare în `tabel` să pice, ca pe un disc plin.
@@ -309,14 +314,14 @@ def _strica_inserarea(tabel):
     Eroarea vine din SQLite, nu dintr-o funcție înlocuită: ce se verifică e
     tranzacția, iar ea trebuie să fi scris deja vederea când cade.
     """
-    event_store._connection.execute(
+    _conexiunea().execute(
         f"CREATE TEMP TRIGGER pana BEFORE INSERT ON main.{tabel} "
         "BEGIN SELECT RAISE(ABORT, 'pana simulata'); END"
     )
 
 
 def _repara_inserarea():
-    event_store._connection.execute("DROP TRIGGER temp.pana")
+    _conexiunea().execute("DROP TRIGGER temp.pana")
 
 
 @pytest.mark.parametrize("tabel", ["events", "event_wire", "event_band"])
@@ -395,7 +400,7 @@ def test_a_retransmission_does_not_refresh_the_registry(
 ):
     """O retransmisie nu e o vedere nouă, deci `last_seen` rămâne al primei sosiri."""
     def last_seen():
-        return event_store._connection.execute(
+        return _conexiunea().execute(
             "SELECT last_seen FROM prevalence"
         ).fetchall()
 
