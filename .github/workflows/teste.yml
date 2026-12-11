@@ -1,0 +1,86 @@
+# Suita edr-server la fiecare push: pe Linux, cu Python 3.12, ca pe VM.
+#
+# edr-agent se clonează alături, pentru că gărzile cross-repo au nevoie de el:
+# contracts/ și pdp/ identice în ambele repo-uri, iar vectorii de referință T1
+# din fixture-urile agentului reproduși aici octet cu octet. Cu
+# EDR_REQUIRE_PEER_REPO=1, absența repo-ului pereche e eșec, nu skip.
+#
+# Repo-ul pereche se ia de pe branch-ul cu același nume, dacă există, altfel de
+# pe main. O schimbare de contract făcută pe același branch în ambele repo-uri
+# se verifică astfel împreună, înainte să ajungă în main.
+#
+# Acțiunile sunt fixate la commit, nu la etichetă: o etichetă poate fi mutată pe
+# alt cod. Versiunea din comentariu se actualizează odată cu SHA-ul.
+
+name: teste
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: teste-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: pytest (ubuntu-24.04, Python 3.12)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Clonează edr-server
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: edr-server
+          persist-credentials: false
+
+      # Numele branch-ului intră în script prin env, nu direct în text: un nume
+      # de branch e intrare din afară și nu trebuie interpretat ca shell.
+      #
+      # Codul 2 înseamnă că branch-ul nu există acolo. Orice alt cod e o eroare
+      # (de rețea, de exemplu) și oprește jobul, ca să nu se compare pe tăcute cu main.
+      - name: Alege branch-ul lui edr-agent
+        id: pereche
+        shell: bash
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          cod=0
+          git ls-remote --exit-code https://github.com/ZiGabiZi/edr-agent.git "refs/heads/${BRANCH}" > /dev/null || cod=$?
+          case "${cod}" in
+            0) ref="${BRANCH}" ;;
+            2) ref="main" ;;
+            *) echo "::error::edr-agent nu a putut fi interogat (git ls-remote, cod ${cod})"; exit 1 ;;
+          esac
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+          echo "edr-agent luat de pe branch-ul \`${ref}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clonează edr-agent
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ZiGabiZi/edr-agent
+          ref: ${{ steps.pereche.outputs.ref }}
+          path: edr-agent
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: edr-server/requirements*.txt
+
+      - name: Instalează dependențele
+        working-directory: edr-server
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: pytest
+        working-directory: edr-server
+        env:
+          EDR_REQUIRE_PEER_REPO: "1"
+          EDR_AGENT_PATH: ${{ github.workspace }}/edr-agent
+        run: python -m pytest -q -rs

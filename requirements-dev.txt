@@ -1,3 +1,17 @@
 -r requirements.txt
-pytest
-httpx
+
+# Dependente directe ale testelor
+pytest==9.1.1
+httpx==0.28.1
+
+# Tranzitive ale lui pytest, fixate ca sa fie reproductibil tot arborele
+iniconfig==2.3.1
+packaging==26.3
+pluggy==1.7.0
+Pygments==2.21.0
+# Ceruta doar pe Windows; pe VM si in CI nu se instaleaza.
+colorama==0.4.6 ; sys_platform == "win32"
+
+# Tranzitive ale lui httpx
+certifi==2026.10.19
+httpcore==1.0.9
