@@ -110,11 +110,15 @@ class TestTheNumeratorBecomesMeasured:
 
 class TestCalibration:
     def test_the_factor_is_measured_over_estimated(self):
-        metrics = compute_disclosure_metrics([_event()], measured_channel_bytes=5_000)
+        # Factorul se publica la sase zecimale; patru cifre semnificative au doar
+        # raportul si cotele (METRICS.md §3.3). 5_001 e ales ca cele doua
+        # rotunjiri sa dea valori diferite.
+        metrics = compute_disclosure_metrics([_event()], measured_channel_bytes=5_001)
 
-        estimated = metrics["calibration"]["estimated_bytes"]
+        factor = 5_001 / metrics["calibration"]["estimated_bytes"]
+        assert round(factor, 6) != float(f"{factor:.4g}")
         assert metrics["calibration"]["factor"] == pytest.approx(
-            float(f"{5_000 / estimated:.4g}"), rel=1e-9
+            round(factor, 6), rel=1e-9
         )
 
     def test_there_is_no_factor_without_a_measurement(self):

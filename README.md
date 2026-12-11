@@ -526,7 +526,7 @@ nume. Numărătorul măsurat descrie procesul curent, așa că metrica se citeș
 
 ### Testele
 
-494 de teste:
+644 de teste:
 
 ```bash
 .venv/bin/python -m pytest app/tests -q
