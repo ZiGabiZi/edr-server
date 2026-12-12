@@ -207,6 +207,7 @@ def test_an_unknown_file_on_five_machines_escalates_exactly_once(
     assert tabel["decisions"][band.POLICY][band.INHERIT] == 4
     assert tabel["inherited_without_escalation"] == 0
     assert tabel["stored_matches_table"] is True
+    assert tabel["stored_mismatches"] == 0
 
 
 def test_a_second_sighting_on_the_same_machine_does_not_escalate_again(
@@ -491,4 +492,55 @@ def test_a_table_changed_under_a_finished_run_is_reported():
     ]
     scris_altfel = {1: {"policy": band.POLICY, "decision": "escalate", "prior_sighting": False}}
 
-    assert compute_band_metrics(evenimente, scris_altfel, set())["stored_matches_table"] is False
+    tabel = compute_band_metrics(evenimente, scris_altfel, set())
+    assert tabel["stored_matches_table"] is False
+    assert tabel["stored_mismatches"] == 1
+
+
+def test_two_wrong_decisions_that_cancel_out_are_not_a_match():
+    """
+    Totalurile nu ajung: prima vedere stocată `inherit` și a doua `escalate` dau
+    un `escalate` și un `inherit`, ca ordinea corectă, dar ambele decizii sunt
+    greșite. Comparată pe totaluri, verificarea ar fi spus că deciziile coincid.
+    """
+    evenimente = [
+        {
+            "event_id": i,
+            "sha256": NECUNOSCUT.hex(),
+            "reputation": {"disposition": "unknown"},
+            "prevalence": {"agents": i},
+        }
+        for i in (1, 2)
+    ]
+    inversate = {
+        1: {"policy": band.POLICY, "decision": band.INHERIT, "prior_sighting": False},
+        2: {"policy": band.POLICY, "decision": band.ESCALATE, "prior_sighting": True},
+    }
+
+    tabel = compute_band_metrics(evenimente, inversate, {NECUNOSCUT.hex()})
+
+    assert tabel["stored_decisions"][band.POLICY] == {band.INHERIT: 1, band.ESCALATE: 1}
+    assert tabel["decisions"][band.POLICY][band.ESCALATE] == 1
+    assert tabel["decisions"][band.POLICY][band.INHERIT] == 1
+    assert tabel["stored_matches_table"] is False
+    assert tabel["stored_mismatches"] == 2
+    assert tabel["inherited_without_escalation"] == 0, "golul acesta nu le prinde"
+
+
+def test_a_row_written_under_another_policy_is_a_mismatch():
+    """Decizia unui rând scris sub altă politică nu vine din tabelul declarat."""
+    evenimente = [
+        {
+            "event_id": 1,
+            "sha256": SOFTWARE.hex(),
+            "reputation": {"disposition": "known_software"},
+            "prevalence": {"agents": 1},
+        }
+    ]
+    alta_politica = {
+        1: {"policy": band.STRICT_POLICY, "decision": band.ESCALATE, "prior_sighting": False}
+    }
+
+    tabel = compute_band_metrics(evenimente, alta_politica, set())
+    assert tabel["stored_matches_table"] is False
+    assert tabel["stored_mismatches"] == 1

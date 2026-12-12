@@ -11,10 +11,24 @@ De ce celulele și nu doar deciziile:
     din aceleași celule.
 
 De ce deciziile stocate se compară cu cele recalculate:
-    Decizia declarată e scrisă la ingestie, în `event_band`. Recalculată din
-    celule cu același tabel, trebuie să iasă identic. Dacă nu iese, tabelul din
-    cod s-a schimbat sub o rulare deja făcută, iar cifra publicată ar descrie
-    altă politică decât cea care a decis — `stored_matches_table` o spune.
+    Decizia declarată e scrisă la ingestie, în `event_band`. Recalculată cu
+    același tabel, trebuie să iasă identic. Dacă nu iese, tabelul din cod s-a
+    schimbat sub o rulare deja făcută, iar cifra publicată ar descrie altă
+    politică decât cea care a decis — `stored_matches_table` o spune.
+
+De ce comparația se face eveniment cu eveniment, nu pe totaluri:
+    Totalurile pe decizie pot coincide și când deciziile nu coincid: o primă
+    vedere stocată `inherit` și o a doua stocată `escalate` dau aceleași
+    totaluri ca ordinea corectă, deși amândouă sunt greșite. Fiecare rând se
+    compară deci cu decizia tabelului declarat pentru dispoziția evenimentului
+    și `prior_sighting`-ul rândului, iar `stored_mismatches` numără rândurile
+    care nu se potrivesc. Un rând scris sub altă politică e și el o
+    nepotrivire: decizia lui nu vine din tabelul declarat.
+
+    Verificarea ia `prior_sighting` din rând, deci nu-l poate verifica pe el.
+    Dacă registrul de prevalență a dat un `prior_sighting` greșit, decizia
+    iese „corectă" pentru o intrare greșită; asta se verifică doar față de
+    registru, nu de aici.
 
 Golurile, ca la §2.1:
     `hashed_events_without_band` — evenimente cu hash fără rând de bandă: scrise
@@ -58,10 +72,12 @@ def compute_band_metrics(
     `band_rows` e `event_id → {policy, decision, prior_sighting}`, iar
     `escalated` conținuturile (hex) cu cel puțin un `escalate` în toată baza.
     """
+    declared = uncertainty_band.POLICY
     events_with_hash = 0
     without_band: Dict[str, int] = {}
     cells: Dict[Tuple[str, bool, Optional[int]], int] = {}
     stored: Dict[str, Dict[str, int]] = {}
+    stored_mismatches = 0
     inherited_without_escalation = 0
 
     for event in events:
@@ -87,6 +103,11 @@ def compute_band_metrics(
         by_decision = stored.setdefault(row["policy"], {})
         by_decision[row["decision"]] = by_decision.get(row["decision"], 0) + 1
 
+        if row["policy"] != declared or row["decision"] != uncertainty_band.decide(
+            disposition, bool(row["prior_sighting"]), declared
+        ):
+            stored_mismatches += 1
+
         if (
             row["decision"] == uncertainty_band.INHERIT
             and digest.lower() not in escalated
@@ -96,13 +117,6 @@ def compute_band_metrics(
     computed = {
         policy: _decisions_from_cells(cells, policy)
         for policy in uncertainty_band.POLICIES
-    }
-
-    declared = uncertainty_band.POLICY
-    stored_declared = {
-        decision: count
-        for decision, count in stored.get(declared, {}).items()
-        if count
     }
 
     return {
@@ -126,9 +140,8 @@ def compute_band_metrics(
         ],
         "decisions": computed,
         "stored_decisions": stored,
-        "stored_matches_table": stored_declared == {
-            d: c for d, c in computed[declared].items() if c
-        },
+        "stored_matches_table": stored_mismatches == 0,
+        "stored_mismatches": stored_mismatches,
         "hashed_events_without_band": sum(without_band.values()),
         "without_band_by_disposition": dict(sorted(without_band.items())),
         "inherited_without_escalation": inherited_without_escalation,
@@ -139,7 +152,9 @@ def compute_band_metrics(
             "agents_at_arrival, numitorul e events_with_hash, ca la reputation, deci "
             "orice politica de forma f(dispozitie, vazut inainte) se citeste fara "
             "alta rulare. decisions da ambele politici pre-inregistrate, calculate "
-            "din celule; stored_decisions da ce s-a scris la ingestie. Nicio "
+            "din celule; stored_decisions da ce s-a scris la ingestie, iar "
+            "stored_mismatches cate evenimente au decizia stocata diferita de "
+            "tabelul declarat, comparate unul cate unul, nu pe totaluri. Nicio "
             "decizie nu spune ca fisierul e bun: close_known spune doar ca nu "
             "escaladeaza din motiv de noutate (CORPUS.md 5.4), iar inherit ca "
             "parcul a platit deja escaladarea continutului. Pentru criteriile 1 si "
