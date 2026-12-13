@@ -1,6 +1,6 @@
 """
-Autentificarea agenților — secretul de înrolare și depozitul de chei.
-=====================================================================
+Autentificarea — secretul de înrolare, secretul de operator și depozitul de chei.
+================================================================================
 
 Ce rezolvă modulul:
     Până acum, orice proces care putea deschide un socket către server putea
@@ -76,12 +76,15 @@ logger = logging.getLogger(__name__)
 # un nume propriu spune adevărul despre mecanism.
 AGENT_KEY_HEADER = "X-Agent-Key"
 ENROLLMENT_SECRET_HEADER = "X-Enrollment-Secret"
+OPERATOR_SECRET_HEADER = "X-Operator-Secret"
 
 ENROLLMENT_SECRET_ENV = "EDR_ENROLLMENT_SECRET"
+OPERATOR_SECRET_ENV = "EDR_OPERATOR_SECRET"
 
 _BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 DEFAULT_ENROLLMENT_SECRET_PATH = _BASE_DIR / "enrollment_secret.txt"
+DEFAULT_OPERATOR_SECRET_PATH = _BASE_DIR / "operator_secret.txt"
 DEFAULT_AGENT_KEYS_PATH = _BASE_DIR / "agent_keys.json"
 
 # 32 de octeți aleatori, codați url-safe -> ~43 de caractere. secrets, nu
@@ -89,6 +92,7 @@ DEFAULT_AGENT_KEYS_PATH = _BASE_DIR / "agent_keys.json"
 # complet din câteva ieșiri observate.
 AGENT_KEY_BYTES = 32
 ENROLLMENT_SECRET_BYTES = 32
+OPERATOR_SECRET_BYTES = 32
 
 _KEYS_FILE_VERSION = 1
 
@@ -98,6 +102,8 @@ _records_by_agent_id: Dict[str, Dict[str, Any]] = {}
 _enrollment_secret: Optional[str] = None
 _agent_keys_path: Optional[Path] = DEFAULT_AGENT_KEYS_PATH
 _enrollment_secret_path: Optional[Path] = DEFAULT_ENROLLMENT_SECRET_PATH
+_operator_secret: Optional[str] = None
+_operator_secret_path: Optional[Path] = DEFAULT_OPERATOR_SECRET_PATH
 _keys_loaded = False
 
 
@@ -134,82 +140,105 @@ def _restrict_permissions(path: Path) -> None:
 # Secretul de înrolare
 # ---------------------------------------------------------------------------
 
-def get_enrollment_secret() -> str:
+def _resolve_secret_locked(
+    label: str,
+    env_name: str,
+    path: Optional[Path],
+    size: int,
+    holder_advice: str,
+    loss_consequence: str,
+) -> str:
     """
-    Întoarce secretul de înrolare al serverului, în ordinea de precedență:
-
-        1. variabila de mediu EDR_ENROLLMENT_SECRET — calea recomandată în
-           producție, pentru că nu lasă secretul pe disc lângă cod;
-        2. fișierul enrollment_secret.txt din rădăcina serverului;
+    Încarcă un secret de server, în ordinea de precedență:
+        1. variabila de mediu — calea recomandată în producție, pentru că nu
+           lasă secretul pe disc lângă cod;
+        2. fișierul din rădăcina serverului;
         3. dacă nu există niciunul: se generează unul și se scrie în fișier.
-
-    Nu există mod „fără secret". Un server care ar accepta înrolări
+    Nu există mod „fără secret". Un server care ar accepta cereri
     neautentificate atunci când configurarea lipsește ar transforma o omisiune
     de operator într-o gaură tăcută — exact tiparul de eșec pe care restul
     proiectului îl refuză. Valoarea generată NU se loghează niciodată; se
     loghează doar calea de unde operatorul o poate citi.
+
+    Același drum pentru secretul de înrolare și pentru cel de operator: sunt
+    două credențiale cu autorități diferite, dar cu același ciclu de viață pe
+    server. Se apelează cu _lock ținut.
+    """
+    from_env = os.environ.get(env_name, "").strip()
+    if from_env:
+        logger.info("%s loaded from environment variable %s.", label, env_name)
+        return from_env
+
+    if path is not None and path.exists():
+        try:
+            # utf-8-sig: fișierul poate fi scris de un operator pe Windows,
+            # unde uneltele obișnuite adaugă BOM. Citit ca utf-8 curat, BOM-ul
+            # ar rămâne lipit de secret — iar .strip() nu îl elimină, nefiind
+            # spațiu alb. Secretul serverului n-ar mai corespunde niciodată
+            # celui trimis de client, fără ca nimic să spună de ce.
+            stored = path.read_text(encoding="utf-8-sig").replace("\ufeff", "").strip()
+        except OSError as error:
+            raise RuntimeError(
+                f"Could not read the {label.lower()} from {path}: {error}"
+            ) from error
+        except UnicodeDecodeError as error:
+            raise RuntimeError(
+                f"The {label.lower()} file {path} is not valid UTF-8: {error}. "
+                f"Save it as plain ASCII text, without a byte order mark."
+            ) from error
+
+        if stored:
+            logger.info("%s loaded from %s.", label, path)
+            return stored
+
+    generated = secrets.token_urlsafe(size)
+
+    if path is not None:
+        try:
+            path.write_text(generated + "\n", encoding="utf-8")
+            _restrict_permissions(path)
+            logger.warning(
+                "No %s was configured; a new one was generated and written to "
+                "%s. %s",
+                label.lower(),
+                path,
+                holder_advice,
+            )
+        except OSError as error:
+            logger.error(
+                "Generated a %s but could not persist it to %s: %s. It will "
+                "change at the next server restart, and %s",
+                label.lower(),
+                path,
+                error,
+                loss_consequence,
+            )
+
+    return generated
+
+
+def get_enrollment_secret() -> str:
+    """
+    Întoarce secretul de înrolare al serverului: EDR_ENROLLMENT_SECRET, apoi
+    enrollment_secret.txt, apoi unul generat (vezi _resolve_secret_locked).
+
+    Autoritatea lui e una singură: aducerea unei mașini în parc, adică
+    POST /api/agents/register. Rutele de operator au secretul lor
+    (get_operator_secret), ca rotirea unuia să nu-l atingă pe celălalt.
     """
     global _enrollment_secret
 
     with _lock:
-        if _enrollment_secret is not None:
-            return _enrollment_secret
-
-        from_env = os.environ.get(ENROLLMENT_SECRET_ENV, "").strip()
-        if from_env:
-            _enrollment_secret = from_env
-            logger.info(
-                "Enrollment secret loaded from environment variable %s.",
+        if _enrollment_secret is None:
+            _enrollment_secret = _resolve_secret_locked(
+                "Enrollment secret",
                 ENROLLMENT_SECRET_ENV,
+                _enrollment_secret_path,
+                ENROLLMENT_SECRET_BYTES,
+                "Copy it to each endpoint that must enroll, then keep it out of "
+                "backups and version control.",
+                "agents enrolled with the current value will need re-enrollment.",
             )
-            return _enrollment_secret
-
-        path = _enrollment_secret_path
-
-        if path is not None and path.exists():
-            try:
-                # utf-8-sig: fișierul poate fi scris de un operator pe Windows,
-                # unde uneltele obișnuite adaugă BOM. Citit ca utf-8 curat, BOM-ul
-                # ar rămâne lipit de secret — iar .strip() nu îl elimină, nefiind
-                # spațiu alb. Secretul serverului n-ar mai corespunde niciodată
-                # celui de pe endpoint, fără ca nimic să spună de ce.
-                stored = path.read_text(encoding="utf-8-sig").replace("﻿", "").strip()
-            except OSError as error:
-                raise RuntimeError(
-                    f"Could not read enrollment secret from {path}: {error}"
-                ) from error
-            except UnicodeDecodeError as error:
-                raise RuntimeError(
-                    f"Enrollment secret file {path} is not valid UTF-8: {error}. "
-                    f"Save it as plain ASCII text, without a byte order mark."
-                ) from error
-
-            if stored:
-                _enrollment_secret = stored
-                logger.info("Enrollment secret loaded from %s.", path)
-                return _enrollment_secret
-
-        generated = secrets.token_urlsafe(ENROLLMENT_SECRET_BYTES)
-        _enrollment_secret = generated
-
-        if path is not None:
-            try:
-                path.write_text(generated + "\n", encoding="utf-8")
-                _restrict_permissions(path)
-                logger.warning(
-                    "No enrollment secret was configured; a new one was generated "
-                    "and written to %s. Copy it to each endpoint that must enroll, "
-                    "then keep it out of backups and version control.",
-                    path,
-                )
-            except OSError as error:
-                logger.error(
-                    "Generated an enrollment secret but could not persist it to "
-                    "%s: %s. It will change at the next server restart, and agents "
-                    "enrolled with the current value will need re-enrollment.",
-                    path,
-                    error,
-                )
 
         return _enrollment_secret
 
@@ -248,6 +277,96 @@ def verify_enrollment_secret(presented: Optional[str]) -> bool:
         logger.warning(
             "Rejected an enrollment attempt whose secret contains non-ASCII "
             "characters. A credential file saved with a byte order mark looks "
+            "exactly like this from the server side."
+        )
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Secretul de operator
+# ---------------------------------------------------------------------------
+
+def get_operator_secret() -> str:
+    """
+    Întoarce secretul de operator: EDR_OPERATOR_SECRET, apoi
+    operator_secret.txt, apoi unul generat (vezi _resolve_secret_locked).
+
+    De ce un secret separat de cel de înrolare (edr-server#12):
+        Autoritatea e alta. Secretul de înrolare răspunde la „ai voie să aduci o
+        mașină în parc"; rutele de operator, la „ai voie să schimbi înțelesul
+        datelor de măsurătoare" și „ai voie să vezi ce mașini sunt oarbe". Cu un
+        singur șir, un endpoint care încă deține secretul de înrolare putea
+        renumi experimentul care îl măsoară.
+
+        Rotația era cuplată. Secretul de înrolare trebuie rotit des, fiindcă cine
+        îl are poate cere o cheie nouă pentru orice agent_id (reemiterea e
+        deliberată, vezi issue_agent_key). Cât timp același șir deschidea și
+        rutele de operator, fiecare rotire bloca și accesul la rulări.
+
+    De ce stă în clar, ca secretul de înrolare, și nu hash-uit ca cheile:
+        Serverul trebuie să-l compare, iar cine poate citi fișierul are deja
+        serverul. Amprenta ar proteja doar împotriva unei copii a fișierului
+        scăpate în afară; pentru asta fișierul e restrâns la proprietar și
+        exclus din git și din backup-uri.
+    """
+    global _operator_secret
+
+    with _lock:
+        if _operator_secret is None:
+            _operator_secret = _resolve_secret_locked(
+                "Operator secret",
+                OPERATOR_SECRET_ENV,
+                _operator_secret_path,
+                OPERATOR_SECRET_BYTES,
+                "Keep it with the operator only: it opens measurement runs and "
+                "the monitoring view, and never goes on an endpoint.",
+                "operator scripts holding the current value will be refused.",
+            )
+
+        return _operator_secret
+
+
+def set_operator_secret(secret: str) -> None:
+    """Fixează secretul în memorie (operare directă / teste). Nu scrie pe disc."""
+    global _operator_secret
+
+    with _lock:
+        _operator_secret = secret
+
+
+def verify_operator_secret(presented: Optional[str]) -> bool:
+    """
+    Verifică secretul de operator prezentat pe o rută de operator.
+
+    compare_digest și tratarea TypeError: aceleași motive ca la
+    verify_enrollment_secret.
+
+    Un secret de operator identic cu cel de înrolare închide rutele de
+    operator, cu eroare în log. Ar fi exact cuplajul pe care separarea îl
+    desface, refăcut tăcut prin configurare: oricine poate înrola ar putea și
+    renumi rularea. Refuzul e zgomotos, iar reparația e schimbarea unuia dintre
+    ele.
+    """
+    if not presented:
+        return False
+
+    expected = get_operator_secret()
+
+    if expected == get_enrollment_secret():
+        logger.error(
+            "The operator secret is identical to the enrollment secret. Operator "
+            "routes stay closed until one of them is changed (%s or %s).",
+            OPERATOR_SECRET_ENV,
+            ENROLLMENT_SECRET_ENV,
+        )
+        return False
+
+    try:
+        return hmac.compare_digest(presented, expected)
+    except TypeError:
+        logger.warning(
+            "Rejected an operator request whose secret contains non-ASCII "
+            "characters. A credential saved with a byte order mark looks "
             "exactly like this from the server side."
         )
         return False
@@ -465,14 +584,18 @@ def list_key_records() -> Dict[str, Dict[str, Any]]:
         }
 
 
-def reset_for_tests(enrollment_secret: str = "test-enrollment-secret") -> None:
+def reset_for_tests(
+    enrollment_secret: str = "test-enrollment-secret",
+    operator_secret: str = "test-operator-secret",
+) -> None:
     """
-    Golește depozitul, fixează un secret cunoscut și dezactivează persistența.
+    Golește depozitul, fixează secrete cunoscute și dezactivează persistența.
 
     Fără dezactivarea persistenței, suita ar scrie agent_keys.json în rădăcina
     repo-ului la fiecare rulare și ar contamina rularea următoare.
     """
     global _enrollment_secret, _agent_keys_path, _enrollment_secret_path, _keys_loaded
+    global _operator_secret, _operator_secret_path
 
     with _lock:
         _agent_id_by_key_hash.clear()
@@ -480,4 +603,6 @@ def reset_for_tests(enrollment_secret: str = "test-enrollment-secret") -> None:
         _enrollment_secret = enrollment_secret
         _agent_keys_path = None
         _enrollment_secret_path = None
+        _operator_secret = operator_secret
+        _operator_secret_path = None
         _keys_loaded = True

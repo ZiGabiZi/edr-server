@@ -105,9 +105,10 @@ def list_agents_monitoring(
         Inventarul public spune ce mașini există. Ruta asta spune care dintre
         ele sunt oarbe — o hartă de țintire, nu un inventar. Gaura de citire
         publică e declarată (edr-server#9), dar n-are voie să crească cu
-        informația cea mai utilă unui atacator. Secretul de înrolare e aceeași
-        reutilizare declarată ca la POST /api/runs/{label}; secretul de analist
-        o înlocuiește odată cu închiderea celorlalte rute de citire.
+        informația cea mai utilă unui atacator. Cere același secret de operator
+        ca POST /api/runs/{label}, separat de cel de înrolare (edr-server#12),
+        ca un endpoint care încă deține secretul de înrolare să nu poată afla
+        cine din parc e orb.
 
     De ce și tranzițiile, nu doar starea curentă:
         Registrul de agenți e volatil (METRICS.md §9.5). Pentru o rulare deja

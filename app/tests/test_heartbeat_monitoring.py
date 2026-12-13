@@ -55,7 +55,7 @@ def _heartbeat(agent_id="agent-1", sequence=1, instance_id="inst-A", monitoring=
 
 
 def _listed(agent_id="agent-1"):
-    """Vederea operatorului: clientul de test poartă singur secretul de înrolare."""
+    """Vederea operatorului: clientul de test poartă singur secretul de operator."""
     agents = client.get("/api/agents/monitoring").json()["agents"]
     return next(a for a in agents if a["agent_id"] == agent_id)
 
@@ -237,7 +237,7 @@ def test_an_old_build_does_not_inherit_active_from_the_previous_incarnation():
 # Lista endpoint-urilor oarbe e o hartă de țintire. Rutele publice de citire
 # (gaura declarată, edr-server#9) n-au voie s-o arate.
 
-_WRONG_SECRET = {auth_svc.ENROLLMENT_SECRET_HEADER: "not-the-secret"}
+_WRONG_SECRET = {auth_svc.OPERATOR_SECRET_HEADER: "not-the-secret"}
 
 
 def test_the_public_inventory_does_not_say_which_agents_are_blind():

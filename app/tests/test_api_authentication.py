@@ -15,8 +15,13 @@ Ce se verifică, în ordinea în care lucrurile pot să tacă:
   3. re-înregistrarea cu cheia existentă. Fără ea, un restart al serverului ar
      bloca definitiv un parc care și-a consumat deja secretul de înrolare;
   4. cheile nu ies niciodată pe rutele de citire, care în pasul ăsta sunt încă
-     deschise.
+     deschise;
+  5. secretul de operator e separat de cel de înrolare (edr-server#12): niciunul
+     nu deschide ce deschide celălalt, iar rotirea secretului de înrolare nu
+     închide rutele de operator.
 """
+
+import logging
 
 import pytest
 from fastapi.testclient import TestClient
@@ -28,6 +33,7 @@ from app.main import app
 
 
 ENROLLMENT_SECRET = "test-enrollment-secret"
+OPERATOR_SECRET = "test-operator-secret"
 
 
 @pytest.fixture
@@ -35,7 +41,7 @@ def raw_client():
     """Client fără niciun antet automat — trimite exact ce cere testul."""
     agent_service.agents_store.clear()
     event_service.reset_for_tests()
-    auth_service.reset_for_tests(ENROLLMENT_SECRET)
+    auth_service.reset_for_tests(ENROLLMENT_SECRET, OPERATOR_SECRET)
     return TestClient(app)
 
 
@@ -349,3 +355,175 @@ def test_the_store_keeps_a_fingerprint_not_the_key(raw_client):
     assert set(records) == {"agent-1"}
     assert records["agent-1"]["key_hash"] != agent_key
     assert len(records["agent-1"]["key_hash"]) == 64  # SHA-256 hex
+
+
+# ---------------------------------------------------------------------------
+# 5. Secretul de operator e separat de cel de înrolare (edr-server#12)
+# ---------------------------------------------------------------------------
+
+OPERATOR_ROUTES = [
+    ("post", "/api/runs/masuratoare-separare-secrete"),
+    ("get", "/api/agents/monitoring"),
+]
+
+
+@pytest.fixture
+def bare_client(client):
+    """
+    Starea golită de fixture-ul comun (bază în memorie, rulări, chei), dar un
+    client fără antete automate: testele de aici trimit exact secretul pe care
+    îl verifică, și nimic altceva.
+    """
+    return TestClient(app)
+
+
+@pytest.mark.parametrize("method,url", OPERATOR_ROUTES)
+def test_the_operator_secret_opens_the_operator_routes(bare_client, method, url):
+    response = getattr(bare_client, method)(
+        url,
+        headers={auth_service.OPERATOR_SECRET_HEADER: auth_service.get_operator_secret()},
+    )
+
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("method,url", OPERATOR_ROUTES)
+def test_the_enrollment_secret_does_not_open_the_operator_routes(
+    bare_client, caplog, method, url
+):
+    """
+    Un endpoint care încă deține secretul de înrolare, între instalare și prima
+    înrolare reușită, nu poate renumi experimentul care îl măsoară și nici afla
+    cine din parc e orb. Logul spune de ce, ca un script vechi să nu fie un
+    mister.
+    """
+    with caplog.at_level(logging.WARNING):
+        response = getattr(bare_client, method)(
+            url,
+            headers={
+                auth_service.ENROLLMENT_SECRET_HEADER: auth_service.get_enrollment_secret()
+            },
+        )
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == auth_service.OPERATOR_SECRET_HEADER
+    assert "presented the enrollment secret" in caplog.text
+    assert auth_service.get_enrollment_secret() not in caplog.text
+
+
+def test_the_operator_secret_cannot_enroll(raw_client):
+    """Nici invers: cine controlează măsurătoarea nu aduce mașini în parc."""
+    for headers in (
+        {auth_service.OPERATOR_SECRET_HEADER: OPERATOR_SECRET},
+        {auth_service.ENROLLMENT_SECRET_HEADER: OPERATOR_SECRET},
+    ):
+        response = raw_client.post(
+            "/api/agents/register",
+            json=_registration_body("agent-1"),
+            headers=headers,
+        )
+        assert response.status_code == 401, headers
+
+    assert auth_service.list_key_records() == {}
+
+
+def test_rotating_the_enrollment_secret_keeps_operator_access(bare_client):
+    """
+    Cuplajul pe care separarea îl desface. Secretul de înrolare se rotește des,
+    fiindcă poate reemite cheia oricărui agent; rotirea lui nu are voie să
+    blocheze deschiderea rulărilor.
+    """
+    auth_service.set_enrollment_secret("secret-de-inrolare-rotit")
+
+    still_open = bare_client.get(
+        "/api/agents/monitoring",
+        headers={auth_service.OPERATOR_SECRET_HEADER: auth_service.get_operator_secret()},
+    )
+    assert still_open.status_code == 200, still_open.text
+
+    old_enrollment = bare_client.post(
+        "/api/agents/register",
+        json=_registration_body("agent-1"),
+        headers={auth_service.ENROLLMENT_SECRET_HEADER: ENROLLMENT_SECRET},
+    )
+    assert old_enrollment.status_code == 401
+
+
+def test_an_operator_secret_equal_to_the_enrollment_secret_closes_the_routes(
+    bare_client, caplog
+):
+    """
+    Aceeași valoare pentru amândouă ar reface tăcut cuplajul prin configurare.
+    Refuzul e zgomotos: 401 pe rutele de operator și eroare în log.
+    """
+    shared = auth_service.get_enrollment_secret()
+    auth_service.set_operator_secret(shared)
+
+    with caplog.at_level(logging.ERROR):
+        response = bare_client.get(
+            "/api/agents/monitoring",
+            headers={auth_service.OPERATOR_SECRET_HEADER: shared},
+        )
+
+    assert response.status_code == 401
+    assert "identical to the enrollment secret" in caplog.text
+    assert shared not in caplog.text
+
+
+def test_an_operator_secret_file_with_a_bom_still_matches(tmp_path, monkeypatch):
+    monkeypatch.delenv(auth_service.OPERATOR_SECRET_ENV, raising=False)
+    secret_file = tmp_path / "operator_secret.txt"
+    secret_file.write_bytes("\ufeffsecret-de-operator\n".encode("utf-8"))
+
+    auth_service.reset_for_tests(ENROLLMENT_SECRET, OPERATOR_SECRET)
+    auth_service._operator_secret = None
+    auth_service._operator_secret_path = secret_file
+
+    try:
+        assert auth_service.get_operator_secret() == "secret-de-operator"
+        assert auth_service.verify_operator_secret("secret-de-operator") is True
+    finally:
+        auth_service.reset_for_tests(ENROLLMENT_SECRET, OPERATOR_SECRET)
+
+
+def test_the_environment_variable_wins_over_the_operator_secret_file(
+    tmp_path, monkeypatch
+):
+    secret_file = tmp_path / "operator_secret.txt"
+    secret_file.write_text("din-fisier\n", encoding="utf-8")
+    monkeypatch.setenv(auth_service.OPERATOR_SECRET_ENV, "din-mediu")
+
+    auth_service.reset_for_tests(ENROLLMENT_SECRET, OPERATOR_SECRET)
+    auth_service._operator_secret = None
+    auth_service._operator_secret_path = secret_file
+
+    try:
+        assert auth_service.get_operator_secret() == "din-mediu"
+    finally:
+        auth_service.reset_for_tests(ENROLLMENT_SECRET, OPERATOR_SECRET)
+
+
+def test_a_missing_operator_secret_is_generated_and_never_logged(
+    tmp_path, monkeypatch, caplog
+):
+    """
+    Fără configurare, serverul generează unul, îl scrie în fișier și loghează
+    calea. Nu există mod „fără secret", iar valoarea nu apare niciodată în log.
+    """
+    monkeypatch.delenv(auth_service.OPERATOR_SECRET_ENV, raising=False)
+    secret_file = tmp_path / "operator_secret.txt"
+
+    auth_service.reset_for_tests(ENROLLMENT_SECRET, OPERATOR_SECRET)
+    auth_service._operator_secret = None
+    auth_service._operator_secret_path = secret_file
+
+    try:
+        with caplog.at_level(logging.INFO):
+            generated = auth_service.get_operator_secret()
+
+        assert secret_file.read_text(encoding="utf-8").strip() == generated
+        assert generated != ENROLLMENT_SECRET
+        assert generated not in caplog.text
+        assert str(secret_file) in caplog.text
+    finally:
+        auth_service.reset_for_tests(ENROLLMENT_SECRET, OPERATOR_SECRET)

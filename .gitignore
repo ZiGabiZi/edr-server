@@ -25,6 +25,7 @@ logs/
 
 # Secrete de autentificare - nu au ce cauta in istoric sau in backup-uri partajate
 enrollment_secret.txt
+operator_secret.txt
 agent_keys.json
 agent_keys.json.tmp
 

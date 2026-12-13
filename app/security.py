@@ -99,10 +99,11 @@ def authenticated_agent_id(
 
 
 def require_operator_secret(
+    x_operator_secret: Optional[str] = Header(default=None),
     x_enrollment_secret: Optional[str] = Header(default=None),
 ) -> None:
     """
-    Dependency FastAPI: lasă să treacă numai cine deține secretul de înrolare.
+    Dependency FastAPI: lasă să treacă numai cine deține secretul de operator.
 
     De ce o rută de operator are nevoie de pază, când GET /api/agents și
     GET /api/events n-au:
@@ -115,29 +116,41 @@ def require_operator_secret(
         tocmai ca cifrele să nu poată minți n-are voie să fie el însuși
         rescriabil de oricine deschide un socket.
 
-    De ce secretul de ÎNROLARE și nu o credențială proprie:
-        E singura credențială de nivel de operator pe care serverul o are azi.
-        Reutilizarea e o alegere declarată, nu o scăpare, și are o limită reală:
-        secretul se șterge de pe endpoint după prima folosire reușită (vezi
-        auth_service), deci în practică rămâne la instalator, nu în parc. Un
-        secret de analist, separat, e pasul care închide și cele trei rute de
-        citire — o schimbare proprie, nu una strecurată aici.
+    De ce NU secretul de înrolare (edr-server#12):
+        Până aici rutele de operator acceptau secretul de înrolare. Autoritatea
+        lui e alta (aducerea unei mașini în parc), iar rotirea lui, necesară
+        fiindcă poate reemite cheia oricărui agent, bloca odată cu ea accesul la
+        rulări. Antetul X-Enrollment-Secret e citit aici doar ca să spună în log
+        de ce a fost refuzat un apelant care încă îl trimite; nu autorizează
+        nimic.
 
     De ce nu cheia unui agent:
         Ar însemna că orice endpoint monitorizat poate renumi experimentul care
         îl măsoară. Partea măsurată nu decide cum se numește măsurătoarea.
     """
-    if auth_service.verify_enrollment_secret(x_enrollment_secret):
+    if auth_service.verify_operator_secret(x_operator_secret):
         return
 
-    logger.warning(
-        "Rejected an operator request with an unrecognized or missing %s header.",
-        auth_service.ENROLLMENT_SECRET_HEADER,
-    )
+    if x_enrollment_secret and not x_operator_secret:
+        logger.warning(
+            "Rejected an operator request that presented the enrollment secret. "
+            "Operator routes take their own secret, in the %s header.",
+            auth_service.OPERATOR_SECRET_HEADER,
+        )
+    else:
+        logger.warning(
+            "Rejected an operator request with an unrecognized or missing %s header.",
+            auth_service.OPERATOR_SECRET_HEADER,
+        )
+
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="This route requires the operator (enrollment) secret",
-        headers={"WWW-Authenticate": auth_service.ENROLLMENT_SECRET_HEADER},
+        detail=(
+            "This route requires the operator secret, in the "
+            f"{auth_service.OPERATOR_SECRET_HEADER} header; the enrollment "
+            "secret does not open it"
+        ),
+        headers={"WWW-Authenticate": auth_service.OPERATOR_SECRET_HEADER},
     )
 
 

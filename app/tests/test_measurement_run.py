@@ -239,7 +239,7 @@ def test_opening_a_run_requires_the_operator_secret(client):
 
     response = client.post(
         f"/api/runs/{JOURNAL_LABEL}",
-        headers={"X-Enrollment-Secret": "secret-gresit"},
+        headers={"X-Operator-Secret": "secret-gresit"},
     )
 
     assert response.status_code == 401, response.text

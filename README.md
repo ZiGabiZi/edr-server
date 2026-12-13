@@ -102,9 +102,11 @@ e în [contracts/METRICS.md](contracts/METRICS.md).
 Rutele de citire primesc `run_id=<eticheta>` sau `all_runs=true`; implicit
 descriu rularea curentă. Metrica primește și `agent_id`.
 
-Secretul de operator e, deocamdată, chiar secretul de înrolare, trimis în
-antetul `X-Enrollment-Secret`: singura credențială de nivel de operator care
-există (edr-server#12). Cele cinci rute de citire sunt deliberat deschise,
+Secretul de operator se trimite în antetul `X-Operator-Secret` și e separat de
+cel de înrolare (edr-server#12): niciunul nu deschide ce deschide celălalt, iar
+secretul de înrolare se poate roti fără să se închidă accesul la rulări. Un
+secret de operator identic cu cel de înrolare închide rutele de operator. Cele
+cinci rute de citire sunt deliberat deschise,
 fiindcă analistul nu are încă un secret propriu. E o gaură cunoscută, urmărită
 ca issue (edr-server#9), nu o scăpare; ce garantează totuși proiectarea e că
 prin ele **nu se scurg credențiale** și nici lista mașinilor oarbe.
@@ -487,11 +489,13 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 ```bash
-EDR_ENROLLMENT_SECRET=alege-un-secret .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+EDR_ENROLLMENT_SECRET=alege-un-secret EDR_OPERATOR_SECRET=alege-altul .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-Fără variabila de mediu, serverul generează singur un secret și îl scrie în
-`enrollment_secret.txt`, logând **calea**, niciodată valoarea. Nu există mod
+Fără variabilele de mediu, serverul generează singur fiecare secret la prima
+folosire și îl scrie în `enrollment_secret.txt`, respectiv `operator_secret.txt`,
+logând **calea**, niciodată valoarea. Secretul de operator generat așa costă o
+cerere refuzată: prima cerere pe o rută de operator îl creează și primește 401. Nu există mod
 „fără secret": un server care ar accepta înrolări neautentificate când
 configurarea lipsește ar transforma o omisiune de operator într-o gaură tăcută.
 
@@ -514,7 +518,7 @@ operator, deschisă înainte ca agenții să trimită ce trebuie măsurat:
 
 ```bash
 curl -s http://<server>:8000/api/runs/current
-curl -s -X POST -H "X-Enrollment-Secret: <secret>" http://<server>:8000/api/runs/<eticheta>
+curl -s -X POST -H "X-Operator-Secret: <secret>" http://<server>:8000/api/runs/<eticheta>
 ```
 
 Eticheta are cel mult 64 de caractere (litere, cifre, `.`, `_`, `-`, cu început
@@ -684,9 +688,8 @@ deci distribuția din `METRICS.md` 3.2 se poate calcula, dar nu se calculează
 canalul de evenimente" e apărată prin forma numelor de câmpuri, nu prin ce
 conțin.
 
-**Autentificarea rutelor de citire**, împreună cu un secret propriu pentru
-analist și operator, cu drepturi distincte de cele ale agenților
-(edr-server#9, edr-server#12).
+**Autentificarea rutelor de citire**, cu un secret propriu pentru analist,
+distinct de cel de operator și de cheile agenților (edr-server#9).
 
 **Revocare fără repornire.** O revocare rescrie fișierul, dar procesul care
 rulează ține cheile în memorie și nu îl recitește (edr-server#10).

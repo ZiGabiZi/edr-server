@@ -56,6 +56,10 @@ class AuthenticatingTestClient(TestClient):
             auth_service.ENROLLMENT_SECRET_HEADER,
             auth_service.get_enrollment_secret(),
         )
+        headers.setdefault(
+            auth_service.OPERATOR_SECRET_HEADER,
+            auth_service.get_operator_secret(),
+        )
 
         agent_id = self._agent_id_for(str(url), kwargs.get("json"))
         agent_key = self.issued_keys.get(agent_id) if agent_id else None
