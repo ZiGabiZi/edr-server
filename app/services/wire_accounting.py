@@ -237,6 +237,38 @@ def record_attributed(
                     adopted_delivered_bytes=reported_delivered or 0,
                     received_bytes_at_adoption=account.received_bytes,
                 )
+            elif (
+                account.was_adopted
+                and reported_attempted is not None
+                and reported_attempted < (account.adopted_attempted_bytes or 0)
+            ):
+                # Linia de bază coboară la cea mai veche plecare. Două cereri
+                # pot pleca într-o ordine și ajunge în alta (METRICS.md §7.3):
+                # dacă prima sosită n-a fost prima plecată, raportul ei numără
+                # deja o cerere încă în zbor, pe care serverul o va măsura.
+                # Agentul numără în ordinea plecării, deci raportul cel mai mic
+                # e al cererii plecate prima dintre cele primite, iar tot ce a
+                # plecat înaintea ei chiar n-a ajuns aici.
+                #
+                # Doar în jos. Urcarea ar șterge istoria la fiecare cerere;
+                # coborârea doar readuce în comparație octeți raportați de
+                # agent, deci nu poate acoperi trafic măsurat pe care el nu-l
+                # numără.
+                if reported_attempted == 0 and not reported_delivered:
+                    # Zerouri: serverul vede încarnarea de la capăt. Adopția
+                    # fusese o cursă la pornire, nu o încarnare prinsă din mers.
+                    account = replace(
+                        account,
+                        adopted_attempted_bytes=None,
+                        adopted_delivered_bytes=None,
+                        received_bytes_at_adoption=None,
+                    )
+                else:
+                    account = replace(
+                        account,
+                        adopted_attempted_bytes=reported_attempted,
+                        adopted_delivered_bytes=reported_delivered or 0,
+                    )
 
             account = replace(
                 account,

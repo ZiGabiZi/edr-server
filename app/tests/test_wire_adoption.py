@@ -25,6 +25,9 @@ Ce apără testele de aici, în ordinea în care ar face rău dacă ar ceda:
        reală tot se vede.
     4. Cât s-a pierdut se raportează. Fără cifra aceea am fi înlocuit o alarmă
        falsă cu o tăcere falsă.
+    5. Linia de bază e cea mai veche plecare, nu prima sosire. Altfel o cerere
+       aflată în zbor e declarată pierdută, apoi măsurată, iar încarnarea
+       rămâne în direcția gravă.
 """
 
 from app.services import wire_accounting
@@ -141,9 +144,9 @@ class TestWhoGetsAdopted:
         assert _account().was_adopted is False
 
     def test_adoption_happens_only_once(self, client):
-        # Al doilea raport nu re-adopta: linia de baza se fixeaza o data, altfel
+        # Al doilea raport nu re-adopta: linia de baza nu urca niciodata, altfel
         # fiecare cerere ar sterge istoria de dinaintea ei si nicio discrepanta
-        # n-ar mai fi vizibila vreodata.
+        # n-ar mai fi vizibila vreodata. Coborarea e alt caz, mai jos.
         _post(400, attempted=50_000, delivered=50_000)
         _post(600, attempted=99_000, delivered=99_000)
 
@@ -161,3 +164,79 @@ class TestWhoGetsAdopted:
         assert wire_accounting.reconcile(account)["verdict"] == (
             wire_accounting.VERDICT_WITHIN
         )
+
+
+class TestTheBaselineIsTheEarliestDeparture:
+    """
+    Două cereri pot pleca într-o ordine și ajunge în alta (METRICS.md §7.3).
+    Dacă prima sosită nu e prima plecată, raportul ei numără deja octeții
+    celeilalte, care e încă în zbor. Luat ca linie de bază, acel raport ar
+    declara „pierdut" un mesaj pe care serverul urmează să-l măsoare, iar
+    încarnarea ar rămâne în direcția gravă până la următoarea repornire.
+
+    Agentul numără în ordinea plecării, deci raportul cel mai mic primit
+    aparține cererii plecate prima dintre cele care au ajuns. Tot ce a plecat
+    înaintea ei chiar n-a ajuns la acest server. Linia de bază e acel minim.
+    """
+
+    def test_a_fresh_start_raced_by_its_own_first_event_is_not_adopted(self, client):
+        # Cazul vazut pe laborator: evenimentul de pornire (318 octeti) pleaca
+        # inaintea inregistrarii, dar ajunge dupa ea. Inregistrarea declara
+        # deja 318 incercati, deci arata ca o incarnare prinsa din mers.
+        _post(349, attempted=318, delivered=0)
+        assert _account().was_adopted is True
+
+        # Evenimentul aduce zerouri: serverul vede incarnarea de la capat.
+        _post(318, attempted=0, delivered=0)
+        _post(161, attempted=667, delivered=667)
+
+        account = _account()
+        assert account.was_adopted is False
+        assert wire_accounting.reconcile(account)["verdict"] == (
+            wire_accounting.VERDICT_WITHIN
+        )
+        row = wire_accounting.reconciliation()["incarnations"][0]
+        assert row["adoption"]["adopted_mid_flight"] is False
+        assert row["adoption"]["unmeasured_before_adoption_bytes"] is None
+
+    def test_after_a_server_restart_the_baseline_drops_to_the_earliest_departure(
+        self, client
+    ):
+        # Serverul a repornit, agentul nu. Un eveniment de 400 de octeti pleaca
+        # cand agentul are 50_000 incercati, un heartbeat de 160 imediat dupa
+        # el (50_400), iar heartbeat-ul ajunge primul.
+        _post(160, attempted=50_400, delivered=50_000)
+        _post(400, attempted=50_000, delivered=50_000)
+        _post(160, attempted=50_560, delivered=50_560)
+
+        account = _account()
+        assert account.adopted_attempted_bytes == 50_000
+        assert account.adopted_delivered_bytes == 50_000
+        comparison = wire_accounting.reconcile(account)
+        assert comparison["verdict"] == wire_accounting.VERDICT_WITHIN
+        assert comparison["received_over_attempted"] == 0
+        assert comparison["delivered_over_received"] == 0
+
+    def test_the_lost_prefix_is_the_minimum_not_the_first_arrival(self, client):
+        # Cifra declarata ca nemasurata trebuie sa fie exact ce n-a ajuns: cei
+        # 400 de octeti ai evenimentului au fost masurati, deci nu intra in ea.
+        _post(160, attempted=50_400, delivered=50_000)
+        _post(400, attempted=50_000, delivered=50_000)
+
+        report = wire_accounting.reconciliation()
+        assert report["unmeasured_before_adoption_bytes"] == 50_000
+
+    def test_a_real_excess_is_still_caught_after_the_baseline_drops(self, client):
+        # Coborarea liniei de baza baga inapoi in comparatie octeti raportati de
+        # agent; nu poate acoperi trafic masurat pe care agentul nu-l numara.
+        _post(160, attempted=50_400, delivered=50_000)
+        _post(400, attempted=50_000, delivered=50_000)
+
+        for _ in range(10):
+            _post(400, attempted=50_560, delivered=50_560)
+
+        account = _account()
+        assert wire_accounting.reconcile(account)["verdict"] == (
+            wire_accounting.VERDICT_ABOVE
+        )
+        assert wire_accounting.threshold_breach(account) is not None
