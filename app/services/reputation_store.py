@@ -430,7 +430,7 @@ def _connection_locked() -> sqlite3.Connection:
         # o a doua citire a acelorași octeți nu poate da alt răspuns.
         #
         # Fără memorare, `snapshot_identity()` ar reciti tot fișierul la fiecare
-        # apel — 3,06 GB azi, până la 20 GB la pragul R1 — iar de la P2.3
+        # apel — 3,28 GB azi, până la 20 GB la pragul R1 — iar de la P2.3
         # apelantul e calea de ingestie: primul eveniment cu hash al unei rulări
         # ar fi hash-uit instantaneul de două ori, o dată aici pentru linia de
         # log și o dată acolo, ținând `_lock` de fiecare dată.
