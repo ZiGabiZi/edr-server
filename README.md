@@ -25,7 +25,7 @@ Lucrare de licență.
 | Treaptă | Ce primește serverul | Ce poate decide | Stadiu |
 |---|---|---|---|
 | T0 | amprenta SHA-256 și metadatele, niciun octet de conținut | reputația amprentei, memoria parcului, un verdict deja obținut | implementată și măsurată pe parc |
-| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | extractorul [`pdp/`](pdp/), identic cu al agentului, e scris și testat; motorul care îl judecă urmează |
+| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | extractorul [`pdp/`](pdp/), identic cu al agentului, e scris și testat, la fel motorul care îl judecă, încă fără regulile YARA |
 | T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | proiectată |
 | T3 | fișierul întreg, cu amprenta recalculată de server | verdictul complet | proiectată |
 
@@ -371,7 +371,8 @@ Cinci valori, care enumeră cele patru celule ale 2×2-ului plus indisponibilita
 
 **Ce întoarce serverul e o dispoziție de treaptă, nu un verdict.** Spune ce se
 știe la adâncimea T0, atât. Verdictele imuabile, legate de conținut, sunt
-definite în `PROTOCOL.md` (memoria verdictelor) și vin odată cu motorul;
+definite în `PROTOCOL.md` (memoria verdictelor) și vin odată cu mașina de
+stări pe amprentă;
 `verdict`, `clean`, `benign` și `safe` sunt **câmpuri interzise** în contractul
 de fir, tocmai ca enumul refuzat în depozit să nu se întoarcă pe legătură.
 
@@ -650,8 +651,9 @@ Partea de server a lucrării:
 8. **Prevalența ca memorie a parcului, nu ca dovadă de benignitate.** Banda
    minimă folosește prevalența doar ca să nu plătească de două ori escaladarea
    aceluiași conținut, niciodată ca să închidă un fișier ca bun. Decizia e un
-   tabel publicat celulă cu celulă, deci și o altă politică se poate citi din
-   aceeași rulare, fără să fie aleasă după ce se văd datele.
+   tabel publicat celulă cu celulă: din aceeași rulare se citește și a doua
+   politică, `t0-min-1-strict`, pre-înregistrată odată cu prima, deci niciuna
+   nu e aleasă după ce se văd datele.
 
 ---
 
@@ -661,9 +663,11 @@ Partea de server a lucrării:
 dar nimeni nu cere nimic: `next_action` rămâne `"none"`, iar `collect_file_path`
 din directiva de heartbeat e un câmp nefolosit. Rămân, în ordine:
 
-1. motorul de analiză, în `app/analysis/`: 23 de indicatori structurali calculați
-   din vectorul T1, regulile YARA Forge `core` și un prag fix, cu scorul dat ca
-   interval după dovada disponibilă (`PROTOCOL.md` §3);
+1. regulile YARA Forge `core`, rulate pe server. Motorul din `app/analysis/`
+   există și e testat: 23 de indicatori structurali calculați din vectorul T1,
+   un prag fix și scorul dat ca interval după dovada disponibilă
+   (`PROTOCOL.md` §3). YARA nu rulează încă, iar motorul primește doar starea
+   grupului `yara`, deocamdată neevaluată;
 2. legarea lui `pdp/` de server, ca să refacă singur vectorul din fișierul
    întreg la T3;
 3. oracolul: același motor rulat pe fișierul întreg, pentru fiecare conținut din
