@@ -101,14 +101,17 @@ def list_events(scope: RunScope = RunScopeDependency) -> dict:
     Ce lipsește deliberat: tipurile din OPERATOR_ONLY_EVENT_TYPES. Cât timp
     ruta e publică, ea nu are voie să spună care endpoint-uri sunt oarbe.
     """
-    events = without_operator_only_events(
+    stored = (
         get_events_of_all_runs()
         if scope.covers_all_runs
         else get_all_events(scope.run_id)
     )
+    events = without_operator_only_events(stored)
 
     return {
-        "run": scope.declaration(),
+        # Declarația numără tot ce e stocat în rulare, ca la celelalte rute;
+        # `count` numără doar ce întoarce ruta publică.
+        "run": scope.declaration(stored),
         "count": len(events),
         "events": events,
     }

@@ -266,4 +266,4 @@ def disclosure_metrics(
     # Declarația de corpus stă PRIMA în răspuns, nu ultima. Cine deschide
     # rezultatul trebuie să vadă despre ce experiment e înainte să vadă cifrele;
     # invers, ar citi numerele și abia apoi ar afla dacă îl privesc.
-    return {"run": scope.declaration(), **metrics}
+    return {"run": scope.declaration(events), **metrics}

@@ -17,8 +17,9 @@ De ce o etichetă necunoscută primește 404, nu un rezultat gol:
     rularea declarată lângă ele.
 """
 
+from collections import Counter
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Mapping, Optional, Sequence
 
 from fastapi import Depends, HTTPException, Query, status
 
@@ -62,13 +63,21 @@ class RunScope:
     def covers_all_runs(self) -> bool:
         return self.run_id is None
 
-    def declaration(self) -> dict:
+    def declaration(self, events: Sequence[Mapping[str, Any]]) -> dict:
         """
         Blocul pe care orice răspuns îl poartă, ca METRICS.md §8 să nu rămână o
         obligație pe hârtie: cifra spune singură ce corpus descrie.
+
+        `events` e lista pe care ruta și-a calculat răspunsul, citită o singură
+        dată. Numărătoarea se face din ea, nu dintr-o interogare separată: între
+        două citiri, ingestia poate adăuga evenimente, iar declarația ar spune
+        un corpus în timp ce cifrele descriu altul, fără niciun semn.
         """
         if self.covers_all_runs:
-            by_run = event_store.event_counts_by_run()
+            # Lista vine în ordinea lui event_id, deci ordinea primei apariții
+            # e cea a lui event_store.event_counts_by_run: cele mai vechi întâi.
+            counts = Counter(event["run_id"] for event in events)
+            by_run = [{"run_id": run_id, "events": n} for run_id, n in counts.items()]
 
             return {
                 "selection": "all_runs",
@@ -89,7 +98,7 @@ class RunScope:
             "source": self.source,
             "opened_at": self.opened_at,
             "is_current": self.is_current,
-            "events_in_scope": event_store.count_events(self.run_id),
+            "events_in_scope": len(events),
             "note": (
                 "Cifrele descriu doar evenimentele sosite in aceasta rulare. "
                 "source=operator inseamna ca eticheta a fost data de un om si "

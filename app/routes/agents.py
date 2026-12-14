@@ -136,7 +136,7 @@ def list_agents_monitoring(
     ]
 
     return {
-        "run": scope.declaration(),
+        "run": scope.declaration(events),
         "agents": get_agents_monitoring(),
         "transitions": transitions,
     }
