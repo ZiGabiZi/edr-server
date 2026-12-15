@@ -8,9 +8,10 @@ sigur o potrivire pe fișierul întreg (contracts/PROTOCOL.md §3.1). Invers nu 
 cere: la T2 tăcerea nu decide nimic.
 
 Modulul citește textul regulii și răspunde la prima jumătate a garanției: găsirea
-mai multor șiruri nu are voie să stingă regula. Pentru a doua jumătate, că
-potrivirile stau în octeții primiți, întoarce citirile la poziție fixă pe care
-le face regula (reads), fiindcă pe acelea YARA nu le raportează.
+mai multor șiruri nu are voie să stingă regula. A doua jumătate, că potrivirile
+stau în octeții primiți, o verifică yara_scan.scan_regions după scanare. YARA
+raportează unde a găsit șirurile, dar nu și ce octeți a citit condiția la o
+poziție dată; pe aceia îi urmărește reads_received, din citirile regulii.
 
 Cum judecă o condiție
 ---------------------
@@ -37,12 +38,19 @@ Modulele (pe, hash, math, dotnet) rămân la T3, și câmpurile de antet: YARA n
 spune din ce octeți a citit un câmp, deci nu avem cum verifica dacă au fost
 primiți. În rulesetul fixat, module folosesc 189 de reguli din 4730.
 
+O expresie regulată cu fullword rămâne și ea la T3. YARA alege o singură lungime
+a potrivirii și abia apoi se uită dacă e cuvânt întreg, iar alegerea poate
+depinde de octeți oricât de departe: /ab(-x+-z+)?/ fullword găsește „ab” în
+„ab-x” tăiat acolo, dar nu în „ab-xx-zzQ”, unde alege tot „ab-xx-zz”.
+
 Gramatica urmată e a lui libyara 4.5.4 (libyara/grammar.y, libyara/lexer.l).
 """
 
 import re
 from dataclasses import dataclass
-from typing import FrozenSet, List, NamedTuple, NoReturn, Optional, Tuple, Union
+from typing import Dict, FrozenSet, List, NamedTuple, NoReturn, Optional, Tuple, Union
+
+from app.analysis.reconstruction import Reconstruction
 
 
 class NotEarly(Exception):
@@ -419,33 +427,158 @@ class _Condition:
         return found
 
 
-def classify(text: str) -> Classification:
-    """Judecă o singură regulă, dată ca text: timpurie sau T3, cu motivul."""
-    if not isinstance(text, str):
-        raise TypeError(f"text trebuie să fie str, nu {type(text).__name__}.")
+def _regex_is_fullword(tokens: List[Token]) -> bool:
+    """Are vreo expresie regulată din secțiunea strings modificatorul fullword?"""
+    modifiers_of_regex = False
 
-    tokens = _tokens(text)
-    modifiers = [token.text for token in tokens[:3]]
-    if "rule" not in modifiers or tokens.count(Token("name", "rule")) != 1:
+    for token in tokens:
+        if token.kind != "name":
+            modifiers_of_regex = token.kind == "regex"
+        elif modifiers_of_regex and token.text == "fullword":
+            return True
+
+    return False
+
+
+def _classify(tokens: List[Token]) -> Tuple[str, Classification]:
+    """Numele și judecata unei singure reguli, de la primul cuvânt la „}”."""
+    if tokens.count(Token("name", "rule")) != 1:
         raise RuleSyntaxError("textul nu e o singură regulă")
 
+    start = tokens.index(Token("name", "rule"))
+    header = {token.text for token in tokens[:start]}
+    if not header <= {"private", "global"} or len(tokens) < start + 2 or tokens[start + 1].kind != "name":
+        raise RuleSyntaxError("textul nu începe cu antetul unei reguli")
+
+    name = tokens[start + 1].text
     condition = _section(tokens, "condition")
     if condition is None or tokens[-1] != Token("symbol", "}"):
-        raise RuleSyntaxError("regula nu are condiție sau nu se termină")
+        raise RuleSyntaxError(f"regula {name} nu are condiție sau nu se termină")
 
-    header = modifiers[:modifiers.index("rule")]
     if header:
         # O regulă privată nu apare în rezultat, una globală le schimbă pe toate.
-        return Classification(False, f"regulă {' și '.join(sorted(header))}")
+        return name, Classification(False, f"regulă {' și '.join(sorted(header))}")
 
     strings = _section(tokens, "strings")
     if strings is not None and Token("name", "private") in tokens[strings:condition]:
-        return Classification(False, "șir privat")
+        return name, Classification(False, "șir privat")
+    if strings is not None and _regex_is_fullword(tokens[strings:condition]):
+        return name, Classification(False, "expresie regulată cu fullword")
 
     parser = _Condition(tokens[condition:-1])
     try:
         parser.whole()
     except NotEarly as reason:
-        return Classification(False, str(reason))
+        return name, Classification(False, str(reason))
 
-    return Classification(True, reads=tuple(parser.reads))
+    return name, Classification(True, reads=tuple(parser.reads))
+
+
+def classify(text: str) -> Classification:
+    """Judecă o singură regulă, dată ca text: timpurie sau T3, cu motivul."""
+    return _classify(_tokens(_checked_text(text)))[1]
+
+
+def classify_ruleset(text: str) -> Dict[str, Classification]:
+    """Judecă fiecare regulă dintr-un ruleset, după nume.
+
+    Textul e cel din care se compilează regulile. O regulă globală le
+    condiționează pe toate celelalte, și pe cele care n-o pomenesc, deci un
+    ruleset care are una se refuză întreg.
+    """
+    tokens = _tokens(_checked_text(text))
+    found: Dict[str, Classification] = {}
+    index = 0
+
+    while index < len(tokens):
+        if tokens[index] == Token("name", "import"):
+            index += 2
+            continue
+
+        try:
+            end = tokens.index(Token("symbol", "}"), index) + 1
+        except ValueError:
+            raise RuleSyntaxError("ultima regulă nu se termină") from None
+
+        if Token("name", "global") in tokens[index:index + 2]:
+            raise RuleSyntaxError("rulesetul are o regulă globală")
+
+        name, classification = _classify(tokens[index:end])
+        if name in found:
+            raise RuleSyntaxError(f"numele {name} apare de două ori")
+
+        found[name] = classification
+        index = end
+
+    if not found:
+        raise RuleSyntaxError("textul nu conține nicio regulă")
+
+    return found
+
+
+def _checked_text(text: str) -> str:
+    if not isinstance(text, str):
+        raise TypeError(f"text trebuie să fie str, nu {type(text).__name__}.")
+
+    return text
+
+
+# --- Citirile, după scanare ---------------------------------------------------
+
+_INT64 = range(-2 ** 63, 2 ** 63)
+_OPERATIONS = {
+    "|": lambda left, right: left | right,
+    "&": lambda left, right: left & right,
+    "+": lambda left, right: left + right,
+    "-": lambda left, right: left - right,
+    "*": lambda left, right: left * right,
+}
+
+
+class _NotReceived(Exception):
+    """Valoarea depinde de un octet pe care nu-l avem."""
+
+
+def reads_received(classification: Classification, partial: Reconstruction) -> bool:
+    """A citit condiția doar octeți primiți?
+
+    Citirile se refac una câte una, fiindcă poziția unora iese din altele. Se
+    cer toate, chiar dacă YARA, cu and și or, poate s-a oprit înaintea unora.
+    """
+    try:
+        for read in classification.reads:
+            _value(read, partial)
+    except _NotReceived:
+        return False
+
+    return True
+
+
+def _value(exact: Exact, partial: Reconstruction) -> Optional[int]:
+    """Valoarea pe care a văzut-o YARA; None e undefined: o citire din afara
+    fișierului. Și ea iese la fel pe fișierul întreg, care are aceeași mărime."""
+    if isinstance(exact, Number):
+        return exact.value
+
+    if isinstance(exact, FileSize):
+        return len(partial.data)
+
+    if isinstance(exact, Arithmetic):
+        left, right = _value(exact.left, partial), _value(exact.right, partial)
+        if left is None or right is None:
+            return None
+
+        result = _OPERATIONS[exact.operator](left, right)
+        if result not in _INT64:
+            raise _NotReceived      # YARA ar da alt număr, deci ar citi altundeva
+        return result
+
+    offset = _value(exact.offset, partial)
+    if offset is None or offset < 0 or offset + exact.size > len(partial.data):
+        return None
+
+    if not partial.covers(offset, offset + exact.size):
+        raise _NotReceived
+
+    content = partial.data[offset:offset + exact.size]
+    return int.from_bytes(content, "big" if exact.big_endian else "little", signed=exact.signed)

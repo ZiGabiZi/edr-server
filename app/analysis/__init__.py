@@ -5,19 +5,20 @@ Motorul de analiză al protocolului de divulgare progresivă.
 Judecă un fișier după regulile din contracts/PROTOCOL.md §3–§4: indicatorii,
 grupurile, scorul, intervalul și decizia pe treaptă. judge nu citește fișiere și
 nu rulează YARA; primește vectorul T1 decodat de pdp.decode_vector și, separat,
-starea grupului yara, pe care o dă yara_scan.scan.
+starea grupului yara, pe care o dă yara_scan.
 
 Stă doar pe server și pe gazdă, nu pe agent.
 
 Părțile
 -------
-    params.py       numerele: θ, ponderile, α, pragurile indicatorilor
-    indicators.py   tabelul indicatorilor și al grupurilor; vector → aprins/stins
-    interval.py     unitățile de scor, marginile, decizia
-    version.py      numărul declarat și amprenta codului
-    early_rules.py  textul unei reguli YARA → poate rula la T2 sau doar la T3
-    yara_scan.py    regulile YARA peste octeți → starea grupului yara; singurul
-                    care cere yara-python, deci nu e importat de aici
+    params.py          numerele: θ, ponderile, α, pragurile indicatorilor
+    indicators.py      tabelul indicatorilor și al grupurilor; vector → aprins/stins
+    interval.py        unitățile de scor, marginile, decizia
+    version.py         numărul declarat și amprenta codului
+    early_rules.py     textul unei reguli YARA → poate rula la T2 sau doar la T3
+    reconstruction.py  regiunile primite la T2, puse la locul lor în fișier
+    yara_scan.py       regulile YARA peste octeți → starea grupului yara; singurul
+                       care cere yara-python, deci nu e importat de aici
 
 API-ul
 ------

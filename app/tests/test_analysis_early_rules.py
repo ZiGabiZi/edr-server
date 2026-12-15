@@ -21,7 +21,10 @@ from app.analysis.early_rules import (
     Read,
     RuleSyntaxError,
     classify,
+    classify_ruleset,
+    reads_received,
 )
+from app.analysis.reconstruction import reconstruct
 
 # Capul fișierului e mereu primit; celelalte bucăți, fiecare la locul ei, pot
 # lipsi. AAAA apare de două ori, ca numărul de apariții să aibă ce arăta.
@@ -181,6 +184,38 @@ def test_a_private_string_stays_at_t3_because_yara_hides_where_it_matched():
     assert classify(rule("$a and $b", strings)) == Classification(False, "șir privat")
 
 
+FULLWORD_REGEX = "$a = /AB(-x+-z+)?/ fullword"
+
+
+def test_a_fullword_regex_stays_at_t3_because_distant_bytes_change_its_length():
+    compiled = yara.compile(source=rule("$a", FULLWORD_REGEX))
+    whole, cut = b"..AB-xx-zzQ...", 7
+    match, = compiled.match(data=whole[:cut] + bytes(len(whole) - cut))
+    found, = match.strings[0].instances
+
+    # Se potrivește „AB”, iar cei doi octeți de după el sunt primiți.
+    assert (found.offset, found.matched_length) == (2, 2) and 2 + 2 + 2 <= cut
+    # Pe fișierul întreg YARA alege „AB-xx-zz”, urmat de Q, deci nu e cuvânt.
+    assert not compiled.match(data=whole)
+
+    assert classify(rule("$a", FULLWORD_REGEX)) == Classification(False, "expresie regulată cu fullword")
+
+
+@pytest.mark.parametrize("strings, early", [
+    ("$a = /AB+/ wide ascii nocase fullword", False),
+    ('$b = "CD" $a = /AB+/i fullword $c = "EF"', False),
+    ("$a = /AB+/ // comentariu\n fullword", False),
+    ("$a = /AB+/ wide nocase", True),
+    ("$a = /AB fullword/", True),
+    ('$a = /AB+/ $b = "CD" fullword', True),        # fullword e al celuilalt șir
+    ('$b = "CD" fullword $a = /AB+/', True),
+])
+def test_fullword_counts_only_on_the_regex_itself(strings, early):
+    yara.compile(source=rule("any of them", strings))
+
+    assert classify(rule("any of them", strings)).early is early
+
+
 # --- Condiții la întâmplare, cu sămânță fixă ---------------------------------------------
 
 ATOMS = (
@@ -233,6 +268,78 @@ def test_every_read_is_reported_once(condition, reads):
     assert classify(rule(condition)).reads == reads
 
 
+@pytest.mark.parametrize("condition, received, expected", [
+    ("$a", (0, 0), True),                               # nu citește nimic
+    ("uint16(4) == 1", (4, 6), True),
+    ("uint16(4) == 1", (4, 5), False),
+    ("uint16(4) == 1", (5, 8), False),
+    ("uint8(0) == 1 or uint8(7) == 1", (0, 4), False),  # se cer toate
+    ("uint32(filesize - 4) == 1", (4, 8), True),
+    ("uint8(uint8(0)) == 1", (0, 1), False),            # primul octet trimite la 5
+    ("uint8(uint8(0)) == 1", (0, 6), True),
+    ("uint8(uint8(0)) == 1", (5, 6), False),
+    ("uint8(uint16be(0) - 0x0500) == 1", (0, 2), True),
+    ("uint8(uint16be(0) - 0x04FC) == 1", (0, 2), False),    # 0x0501 → 5
+    ("uint8(uint16(0) - 0x0100) == 1", (0, 2), False),      # 0x0105 → 5
+    ("uint8(int8(5) + 1) == 1", (5, 6), False),             # −1 → 0
+    ("uint8(uint8(0) & 4 | 2) == 1", (0, 1), False),        # 6
+    ("uint8(uint8(1) * 3 + 2) == 1", (1, 2), False),        # 5
+    ("uint8(8) == 1", (0, 0), True),                    # în afara fișierului
+    ("uint16(7) == 1", (0, 0), True),                   # pe jumătate în afară
+    ("uint8(uint8(8) * 2) == 1", (0, 0), True),
+])
+def test_a_read_must_find_received_bytes(condition, received, expected):
+    whole = b"\x05\x01\x02\x03\x04\xff\x06\x07"
+    start, end = received
+
+    assert reads_received(
+        classify(rule(condition)), reconstruct(len(whole), [(start, whole[start:end])]),
+    ) is expected
+
+
+# --- Un ruleset întreg ----------------------------------------------------------------------------
+
+def test_a_ruleset_is_judged_rule_by_rule():
+    text = """
+    import "pe"
+    import "math"
+    // rule comentata { condition: true }
+    rule timpurie : ETICHETA { strings: $a = { 41 [2-4] 42 } $b = "}" condition: any of them }
+    private rule ascunsa { condition: true }
+    rule negata { meta: a = "rule x { }" strings: $a = "x" condition: not $a }
+    """
+    yara.compile(source=text)
+
+    assert classify_ruleset(text) == {
+        "timpurie": Classification(True),
+        "ascunsa": Classification(False, "regulă private"),
+        "negata": Classification(False, "negație"),
+    }
+
+
+def test_a_global_rule_is_refused_because_it_conditions_all_the_others():
+    text = "rule r { condition: true } global private rule g { condition: filesize > 10 }"
+    assert not yara.compile(source=text).match(data=b"scurt")
+
+    with pytest.raises(RuleSyntaxError, match="globală"):
+        classify_ruleset(text)
+
+
+@pytest.mark.parametrize("text", [
+    "",
+    "// doar un comentariu",
+    'import "pe"',
+    "rule r { condition: true",
+    "rule a { condition: true } rule a { condition: true }",
+    "rule a { condition: true } condition: true }",
+    'include "alte.yar" rule r { condition: true }',
+    "rule { condition: true }",
+])
+def test_a_broken_ruleset_is_an_error(text):
+    with pytest.raises(RuleSyntaxError):
+        classify_ruleset(text)
+
+
 # --- Despărțirea textului -----------------------------------------------------------------------
 
 @pytest.mark.parametrize("strings", [
@@ -279,3 +386,5 @@ def test_a_text_that_is_not_one_whole_rule_is_an_error(text):
 def test_the_rule_must_be_text(text):
     with pytest.raises(TypeError):
         classify(text)
+    with pytest.raises(TypeError):
+        classify_ruleset(text)
