@@ -25,9 +25,9 @@ Lucrare de licență.
 | Treaptă | Ce primește serverul | Ce poate decide | Stadiu |
 |---|---|---|---|
 | T0 | amprenta SHA-256 și metadatele, niciun octet de conținut | reputația amprentei, memoria parcului, un verdict deja obținut | implementată și măsurată pe parc |
-| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | extractorul [`pdp/`](pdp/), identic cu al agentului, e scris și testat, la fel motorul care îl judecă, încă fără regulile YARA |
-| T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | proiectată |
-| T3 | fișierul întreg, cu amprenta recalculată de server | verdictul complet | proiectată |
+| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | extractorul [`pdp/`](pdp/), identic cu al agentului, e scris și testat, la fel motorul care îl judecă; serverul nu cere încă vectorul |
+| T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | proiectată; e scrisă doar judecata: ce reguli YARA pot rula pe regiuni și ce potriviri se pot folosi |
+| T3 | fișierul întreg, cu amprenta recalculată de server | verdictul complet | proiectată; e scrisă doar judecata fișierului întreg, aceeași ca a oracolului |
 
 Regulile complete (motorul și oracolul, decizia pe treaptă, mașina de stări pe
 amprentă, canalul de escaladare) sunt în
@@ -680,17 +680,16 @@ Partea de server a lucrării:
 dar nimeni nu cere nimic: `next_action` rămâne `"none"`, iar `collect_file_path`
 din directiva de heartbeat e un câmp nefolosit. Rămân, în ordine:
 
-1. regulile YARA Forge `core`, rulate pe server. Motorul din `app/analysis/`
-   există și e testat: 23 de indicatori structurali calculați din vectorul T1,
-   un prag fix și scorul dat ca interval după dovada disponibilă
-   (`PROTOCOL.md` §3). Rulesetul se construiește și adaptorul care traduce o
-   scanare pentru motor e testat, dar serverul nu scanează încă niciun fișier;
-2. legarea lui `pdp/` de server, ca să refacă singur vectorul din fișierul
-   întreg la T3;
-3. oracolul: același motor rulat pe fișierul întreg, pentru fiecare conținut din
-   corpus, cu pre-înregistrarea comisă înainte;
-4. testul offline că T1 poate decide destule fișiere cât să merite;
-5. cererea T1 către agent, într-o versiune nouă a contractului de fir.
+1. oracolul: motorul rulat pe fișierul întreg, pentru fiecare conținut din
+   corpus. Motorul din `app/analysis/` e scris și testat: 23 de indicatori
+   structurali din vectorul T1, regulile YARA Forge `core` și un prag fix
+   (`PROTOCOL.md` §3). La fel și scriptul care îl rulează
+   ([measurements/oracol.py](measurements/oracol.py)). Rămân pre-înregistrarea,
+   comisă înainte, și rularea;
+2. testul offline că T1 poate decide destule fișiere cât să merite;
+3. cererea T1 către agent, într-o versiune nouă a contractului de fir;
+4. motorul chemat de server: pe vectorul primit la T1 și pe fișierul întreg la
+   T3. Azi serverul nu judecă încă niciun fișier.
 
 **Mașina de stări pe amprentă.** Definită în `PROTOCOL.md` §5: stările unui
 conținut pe scară, memoria verdictelor, expirarea și plafonul de divulgare.

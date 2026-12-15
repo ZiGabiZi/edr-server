@@ -36,6 +36,25 @@ din git să arate limpede ce a fost scris înainte și ce după.
 ## Oracolul
 
 Pre-înregistrarea oracolului e un fișier propriu, înaintea primei rulări de
-protocol: versiunea motorului, amprenta rulesetului, pragul `θ`, lista
-indicatorilor cu ponderile și dovezile lor, iar ca anexă verdictul pe fiecare
-amprentă din manifest.
+protocol: versiunea motorului, amprenta rulesetului, pragul `θ` și lista
+indicatorilor cu ponderile și dovezile lor. Verdictul pe fiecare amprentă din
+manifest se calculează după ce ea e comisă și se publică separat, ca rezultat,
+tot înaintea primei rulări de protocol.
+
+Verdictele le calculează [oracol.py](oracol.py), pe gazda unde stau fișierele,
+cu `requirements-dev.txt` instalat și parola arhivelor în variabila de mediu
+`EDR_SAMPLES_PASSWORD`:
+
+```
+python -m measurements.oracol --preregistration <fișierul .md> --manifest <manifest.csv> --extensions <tabelul de extensii> --sources <tabelul căilor> --output <tabelul de verdicte>
+```
+
+| Tabelul | Coloanele | Public |
+|---|---|---|
+| extensiile | `sha256`, `extensie` (cea de pe endpoint), `clasa` (`PROTOCOL.md` §3.7) | da, amprenta lui intră în pre-înregistrare |
+| căile | `sha256`, `cale`, `ambalaj` (`fisier` sau `arhiva_aes`) | nu: descrie discurile gazdei, deci stă în afara repo-ului |
+| verdictele | cheia verdictului, verdictul și scorul la fiecare `θ`, indicatorii, regulile YARA, motivul unei scanări nereușite, familia, notele din antet, vectorul T1 | da, ca rezultat |
+
+Scriptul nu pornește dacă pre-înregistrarea nu conține amprenta completă a
+motorului, a rulesetului și a tabelului de extensii. Ce nu poate verifica e dacă
+ea a fost comisă și împinsă înainte; asta o arată istoricul din git.
