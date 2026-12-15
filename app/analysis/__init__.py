@@ -15,6 +15,7 @@ Părțile
     indicators.py   tabelul indicatorilor și al grupurilor; vector → aprins/stins
     interval.py     unitățile de scor, marginile, decizia
     version.py      numărul declarat și amprenta codului
+    early_rules.py  textul unei reguli YARA → poate rula la T2 sau doar la T3
     yara_scan.py    regulile YARA peste octeți → starea grupului yara; singurul
                     care cere yara-python, deci nu e importat de aici
 
