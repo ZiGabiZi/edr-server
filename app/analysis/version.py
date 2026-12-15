@@ -2,10 +2,10 @@
 Versiunea motorului: un număr declarat și amprenta codului.
 ===========================================================
 
-Cheia unui verdict e (sha256, versiune_motor, amprenta_rulesetului,
-treaptă_de_dovadă) (contracts/PROTOCOL.md §3.6). Un vector diferit dă alt
-verdict, deci versiunea motorului acoperă și extractorul: amprenta se ia peste
-codul din pdp/ și din app/analysis/.
+Cheia unui verdict e (sha256, clasa_extensiei, versiune_motor,
+amprenta_rulesetului, treaptă_de_dovadă) (contracts/PROTOCOL.md §3.6). Un vector
+diferit dă alt verdict, deci versiunea motorului acoperă și extractorul:
+amprenta se ia peste codul din pdp/ și din app/analysis/.
 
 Regula: orice schimbare a acestui cod, inclusiv un comentariu, cere un număr
 nou. versions.json păstrează istoricul număr → amprentă, iar un test pică dacă
