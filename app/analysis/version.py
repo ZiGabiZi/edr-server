@@ -14,6 +14,12 @@ cu versiunea N nu poate fi reprodus pe tăcute cu alt cod sub același N. Ce
 testul nu poate opri: rescrierea amprentei unui număr deja folosit; aceea se
 vede doar în istoria git.
 
+Când e „folosit” un număr: din momentul în care un verdict pre-înregistrat în
+measurements/ îl poartă. Până atunci numărul e deschis: o schimbare făcută în
+mai mulți pași, fiecare comis separat, rescrie amprenta numărului deschis la
+fiecare pas, ca testul să treacă după fiecare commit. După ce un verdict îl
+poartă, amprenta lui nu se mai atinge; orice schimbare cere numărul următor.
+
 De ce textul fișierelor și nu arborele sintactic: un AST fără comentarii ar
 ignora schimbările de comentarii, dar forma lui diferă între versiunile de
 Python (agentul are 3.14, serverul 3.12). Textul, cu capetele de linie aduse la
@@ -27,7 +33,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Tuple
 
-ENGINE_VERSION = 1
+ENGINE_VERSION = 2
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VERSIONS_FILE = Path(__file__).with_name("versions.json")

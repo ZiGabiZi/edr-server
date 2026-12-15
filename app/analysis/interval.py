@@ -33,6 +33,30 @@ from app.analysis.params import CLASS_WEIGHTS, EngineParams
 State = Optional[bool]   # True aprins, False stins, None neevaluat
 
 
+def check_state(name: str, state: object) -> State:
+    """O stare e True, False sau None; orice altceva oprește motorul.
+
+    Restul modulului numără doar `is True` și lasă deschis doar `is None`. O
+    valoare străină n-ar fi nici una, nici alta, deci ar trece în tăcere drept
+    evaluată și stinsă. Exemplul reprodus cu yara-python 4.5.4: lista de
+    potriviri întoarsă de rules.match(), dată direct ca stare yara, făcea dintr-un
+    fișier potrivit unul nedetectat. 1 și 0 sunt refuzate și ele: Python le
+    socotește egale cu True și False, dar ele vin dintr-o conversie uitată, nu
+    dintr-o evaluare.
+    """
+    if state is None or type(state) is bool:
+        return state
+
+    shown = repr(state)
+    if len(shown) > 60:
+        shown = shown[:57] + "..."
+
+    raise TypeError(
+        f"Starea lui {name} trebuie să fie True, False sau None, "
+        f"nu {type(state).__name__}: {shown}."
+    )
+
+
 class Decision(Enum):
     """Decizia pe treaptă (PROTOCOL §4.1)."""
 
@@ -71,8 +95,11 @@ def group_state(member_states: Iterable[State]) -> State:
     Un membru evaluat și aprins aprinde grupul, chiar dacă alții sunt încă
     neevaluați: ponderea grupului e deja câștigată. Toți evaluați și stinși îl
     sting. Altfel grupul e neevaluat.
+
+    Fiecare membru se verifică înainte de orice decizie, ca un membru aprins să
+    nu ascundă o valoare străină de lângă el.
     """
-    states = list(member_states)
+    states = [check_state("unui membru de grup", state) for state in member_states]
 
     if any(state is True for state in states):
         return True
@@ -112,6 +139,11 @@ def score_units(
             f"{sorted(expected - set(states))}, în plus {sorted(set(states) - expected)}. "
             f"Un indicator neevaluat se dă explicit ca None."
         )
+
+    for indicator in indicators:
+        check_state(indicator.id, states[indicator.id])
+
+    check_state("yara", yara)
 
     units = [
         Unit(indicator.id, CLASS_WEIGHTS[indicator.klass], states[indicator.id])
@@ -164,8 +196,12 @@ def decide(interval: Interval, theta: int, can_escalate: bool) -> Decision:
     """Exact una dintre cele patru decizii (PROTOCOL §4.1).
 
     can_escalate spune dacă politica mai permite o treaptă care poate îngusta
-    intervalul; îl dă mașina de stări, nu motorul.
+    intervalul; îl dă mașina de stări, nu motorul. Trebuie să fie bool: o
+    listă goală sau 0 ar însemna în tăcere „nu mai urcă nimic”.
     """
+    if type(can_escalate) is not bool:
+        raise TypeError(f"can_escalate trebuie să fie bool, nu {type(can_escalate).__name__}.")
+
     if interval.lower >= theta:
         return Decision.MALICIOUS
 

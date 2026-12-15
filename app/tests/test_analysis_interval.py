@@ -254,3 +254,49 @@ def test_missing_indicator_states_are_refused():
 
     with pytest.raises(ValueError, match="pe_antet_anormal"):
         compute_interval(incomplete, False, ORACLE)
+
+
+# --- Garda: doar True, False sau None --------------------------------------
+#
+# Înainte de gardă, orice altă valoare trecea drept „evaluat și stins”: lista
+# de potriviri întoarsă de yara.match(), dată direct ca stare, făcea dintr-un
+# fișier potrivit unul nedetectat.
+
+FOREIGN_STATES = [
+    pytest.param(["regula_potrivita"], id="lista-de-potriviri"),
+    pytest.param([], id="lista-goala"),
+    pytest.param(1, id="unu"),
+    pytest.param(0, id="zero"),
+    pytest.param("da", id="text"),
+    pytest.param("", id="text-gol"),
+    pytest.param(1.0, id="float"),
+]
+
+
+@pytest.mark.parametrize("foreign", FOREIGN_STATES)
+def test_a_foreign_yara_state_is_refused(foreign):
+    with pytest.raises(TypeError, match="Starea lui yara"):
+        compute_interval(states(), foreign, ORACLE)
+
+
+@pytest.mark.parametrize("foreign", FOREIGN_STATES)
+def test_a_foreign_indicator_state_is_refused(foreign):
+    bad = states()
+    bad["pe_antet_anormal"] = foreign
+
+    with pytest.raises(TypeError, match="pe_antet_anormal"):
+        compute_interval(bad, False, ORACLE)
+
+
+@pytest.mark.parametrize("foreign", FOREIGN_STATES)
+def test_a_foreign_member_is_refused_even_next_to_a_lit_one(foreign):
+    with pytest.raises(TypeError, match="membru de grup"):
+        group_state([True, foreign])
+
+
+@pytest.mark.parametrize("foreign", [[], 0, 1, None, "nu"])
+def test_can_escalate_must_be_a_bool(foreign):
+    interval = compute_interval(states(), None, ORACLE)
+
+    with pytest.raises(TypeError, match="can_escalate"):
+        decide(interval, THETA, foreign)

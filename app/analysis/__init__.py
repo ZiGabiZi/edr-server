@@ -60,7 +60,17 @@ def judge(
     yara e starea grupului yara: None cât timp regulile n-au rulat (la T1
     mereu), True sau False după ce au rulat. can_escalate îl dă mașina de
     stări: dacă politica mai permite o treaptă care poate îngusta intervalul.
+
+    Intrările vin din afara motorului, deci se verifică aici: un vector care
+    nu e T1Vector sau un set de parametri care nu e EngineParams opresc
+    judecata; starea yara și can_escalate le verifică interval.py.
     """
+    if not isinstance(vector, T1Vector):
+        raise TypeError(f"vector trebuie să fie T1Vector (pdp.decode_vector), nu {type(vector).__name__}.")
+
+    if not isinstance(params, EngineParams):
+        raise TypeError(f"params trebuie să fie EngineParams, nu {type(params).__name__}.")
+
     states = evaluate(vector)
     interval = compute_interval(states, yara, params, alpha)
 

@@ -6,9 +6,10 @@ Un verdict pre-înregistrat poartă versiunea motorului (contracts/PROTOCOL.md
 număr ar însemna două motoare, iar reproducerea verdictelor n-ar mai dovedi
 nimic. Testul de mai jos pică exact atunci.
 
-Cum se repară când pică: crește ENGINE_VERSION în app/analysis/version.py și
-adaugă în app/analysis/versions.json o intrare nouă, numărul → amprenta din
-mesaj. Intrările vechi nu se ating.
+Cum se repară când pică: dacă numărul curent e încă deschis (niciun verdict
+pre-înregistrat nu-l poartă, vezi app/analysis/version.py), se rescrie amprenta
+lui în app/analysis/versions.json. Altfel, crește ENGINE_VERSION și se adaugă o
+intrare nouă, numărul → amprenta din mesaj. Intrările folosite nu se ating.
 """
 
 from pathlib import Path

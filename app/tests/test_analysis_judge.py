@@ -8,6 +8,8 @@ aceleași ca la ponderi: 5 + 5 = 10, 5 + 5 − 4 = 6, 15 − 4 = 11.
 
 from fractions import Fraction
 
+import pytest
+
 import pdp
 from app.analysis import NOTE_TRUNCATED, NOTE_UNREADABLE, Decision, judge
 from app.analysis import params
@@ -129,3 +131,29 @@ def test_a_real_script_through_the_extractor():
 
     assert result.family is Family.SCRIPT
     assert result.decision is Decision.MALICIOUS
+
+
+# --- Garda la intrarea în judge ---------------------------------------------
+
+def test_a_yara_match_list_is_refused_not_read_as_silent():
+    # Cazul reprodus cu yara-python 4.5.4: lista din rules.match() dată direct.
+    # Înainte de gardă ieșea Decision.NOT_DETECTED.
+    with pytest.raises(TypeError, match="Starea lui yara"):
+        judge(injecting_packed_signed_pe(), yara=["regula_potrivita"], can_escalate=False)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("foreign", [b"MZ\x90\x00", "vector", None, {"family": "pe"}])
+def test_a_vector_that_is_not_a_t1_vector_is_refused(foreign):
+    with pytest.raises(TypeError, match="T1Vector"):
+        judge(foreign)
+
+
+@pytest.mark.parametrize("foreign", ["oracol", 10, None])
+def test_parameters_that_are_not_an_engine_parameter_set_are_refused(foreign):
+    with pytest.raises(TypeError, match="EngineParams"):
+        judge(injecting_packed_signed_pe(), params=foreign)
+
+
+def test_can_escalate_given_as_a_non_bool_is_refused_through_judge():
+    with pytest.raises(TypeError, match="can_escalate"):
+        judge(injecting_packed_signed_pe(), can_escalate=[])  # type: ignore[arg-type]
