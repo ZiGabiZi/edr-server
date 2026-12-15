@@ -23,6 +23,10 @@ signify[msi]==0.9.3
 # corpusului (31 august 2026); e o data, nu cod.
 mscerts==2026.8.28
 
+# YARA, doar pe server si pe gazda, pentru app/analysis/yara_scan.py. Versiunea
+# hotaraste ce se potriveste, deci e fixata ca a celorlalte biblioteci de analiza.
+yara-python==4.5.4
+
 # Tranzitive ale lui signify
 asn1crypto==1.5.1
 certvalidator==0.11.1

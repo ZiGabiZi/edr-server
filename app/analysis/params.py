@@ -142,3 +142,14 @@ BASE64_RUN_MIN = 8192
 MSI_EXECUTABLE_ACTION_TYPES: FrozenSet[int] = frozenset(
     {2, 18, 34, 50, 5, 6, 21, 22, 37, 38, 53, 54}
 )
+
+
+# --- Scanarea YARA -----------------------------------------------------------
+
+# Limita de timp a unei scanări, în secunde. Judecată: de zece ori cel mai lung
+# timp măsurat, rotunjit în sus la trei minute. Măsurat cu yara-python 4.5.4 și
+# regulile cu licență din YARA Forge core 20260830, pe fișiere din afara
+# corpusului: 16,9 s pe 900 MiB de programe lipite, pe mașina mai lentă (VM-ul
+# serverului). Largă intenționat: expirarea depinde de viteza mașinii, deci
+# trebuie să fie rară, iar când apare nu devine niciodată un verdict.
+YARA_TIMEOUT_SECONDS = 180

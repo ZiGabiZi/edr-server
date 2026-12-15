@@ -546,6 +546,7 @@ Dependențele lui `pdp/` (`pefile`, `olefile`, `signify` cu `mscerts`) sunt
 fixate la aceleași versiuni ca pe agent. `oscrypto` se instalează dintr-o
 arhivă a unui commit de pe GitHub, verificată de pip după amprenta ei:
 versiunea 1.3.0 de pe PyPI nu recunoaște OpenSSL 3.0.13 de pe VM.
+`yara-python` e doar aici, nu și pe agent: regulile rulează numai pe server.
 
 ### Pe VM, ca serviciu
 
