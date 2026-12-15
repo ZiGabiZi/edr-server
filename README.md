@@ -548,6 +548,22 @@ arhivă a unui commit de pe GitHub, verificată de pip după amprenta ei:
 versiunea 1.3.0 de pe PyPI nu recunoaște OpenSSL 3.0.13 de pe VM.
 `yara-python` e doar aici, nu și pe agent: regulile rulează numai pe server.
 
+### Rulesetul YARA
+
+Regulile vin din YARA Forge și au licențe diferite, deci nu stau în repo. Se
+refac din arhiva publică, descărcată de mână de la
+[release-ul 20260830](https://github.com/YARAHQ/yara-forge/releases/tag/20260830)
+(`yara-forge-rules-core.zip`):
+
+```
+python -m rules.ruleset --archive <calea către arhivă>
+```
+
+Scriptul verifică SHA-256-ul arhivei, păstrează regulile cu licență declarată
+care citesc doar conținutul și scrie textul în `rules/build/`. Amprenta lui,
+fixată în [rules/ruleset.py](rules/ruleset.py), intră în cheia oricărui verdict.
+Testele nu au nevoie de arhivă: își scriu singure reguli mici.
+
 ### Pe VM, ca serviciu
 
 Pe VM-ul de laborator serverul rulează sub systemd. Pregătirea se face o
@@ -667,8 +683,8 @@ din directiva de heartbeat e un câmp nefolosit. Rămân, în ordine:
 1. regulile YARA Forge `core`, rulate pe server. Motorul din `app/analysis/`
    există și e testat: 23 de indicatori structurali calculați din vectorul T1,
    un prag fix și scorul dat ca interval după dovada disponibilă
-   (`PROTOCOL.md` §3). YARA nu rulează încă, iar motorul primește doar starea
-   grupului `yara`, deocamdată neevaluată;
+   (`PROTOCOL.md` §3). Rulesetul se construiește și adaptorul care traduce o
+   scanare pentru motor e testat, dar serverul nu scanează încă niciun fișier;
 2. legarea lui `pdp/` de server, ca să refacă singur vectorul din fișierul
    întreg la T3;
 3. oracolul: același motor rulat pe fișierul întreg, pentru fiecare conținut din

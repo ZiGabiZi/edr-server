@@ -31,3 +31,7 @@ agent_keys.json.tmp
 
 # Jurnalele rotite: *.log nu le prinde, sufixul numeric le scoate din tipar.
 server.log.*
+
+# Rulesetul YARA construit de rules/ruleset.py: regulile au licentele lor si nu
+# se redistribuie. Se reface oricand din arhiva publica.
+rules/build/
