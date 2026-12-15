@@ -684,8 +684,9 @@ din directiva de heartbeat e un câmp nefolosit. Rămân, în ordine:
    corpus. Motorul din `app/analysis/` e scris și testat: 23 de indicatori
    structurali din vectorul T1, regulile YARA Forge `core` și un prag fix
    (`PROTOCOL.md` §3). La fel și scriptul care îl rulează
-   ([measurements/oracol.py](measurements/oracol.py)). Rămân pre-înregistrarea,
-   comisă înainte, și rularea;
+   ([measurements/oracol.py](measurements/oracol.py)). Pre-înregistrarea e în
+   [measurements/oracol-1.md](measurements/oracol-1.md): motorul, regulile,
+   predicțiile și criteriile de oprire. Rămâne rularea;
 2. testul offline că T1 poate decide destule fișiere cât să merite;
 3. cererea T1 către agent, într-o versiune nouă a contractului de fir;
 4. motorul chemat de server: pe vectorul primit la T1 și pe fișierul întreg la
