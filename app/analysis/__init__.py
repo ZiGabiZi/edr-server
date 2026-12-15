@@ -17,8 +17,11 @@ Părțile
     version.py         numărul declarat și amprenta codului
     early_rules.py     textul unei reguli YARA → poate rula la T2 sau doar la T3
     reconstruction.py  regiunile primite la T2, puse la locul lor în fișier
-    yara_scan.py       regulile YARA peste octeți → starea grupului yara; singurul
-                       care cere yara-python, deci nu e importat de aici
+    extension_class.py extensia de pe endpoint → clasa ei, din cheia verdictului
+    yara_scan.py       regulile YARA peste octeți → starea grupului yara
+    whole_file.py      fișierul întreg → verdict: treapta T3 și oracolul
+
+Ultimele două cer yara-python, deci nu sunt importate de aici.
 
 API-ul
 ------
