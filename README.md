@@ -75,6 +75,7 @@ e în [contracts/METRICS.md](contracts/METRICS.md).
 | **De ~567 de ori mai puțini octeți decât urcarea fișierelor** pe un corpus sintetic de 444 de fișiere (143,1 MiB). | linia de bază, cu definiția metricii de atunci[^baza] |
 | **Histograma prevalenței a reprodus exact predicția** `{1: 363, 2: 64, 3: 21, 5: 1046}`, întâi pe amprente sintetice, apoi pe parc. | condusă cu planul de plasare al corpusului |
 | **Descrierea T1 iese identică pe agent și pe server.** Vectorii de referință ai fixture-urilor din edr-agent se reproduc aici octet cu octet. | testele lui `pdp/` pe Python 3.12 (al serverului), pe Windows și pe Linux |
+| **Oracolul dă același verdict de fiecare dată și nicio alarmă falsă pe cele 1164 de conținuturi benigne.** Două rulări complete pe corpus au ieșit identice octet cu octet. Prinde 88 din cele 330 de malițioase, prea puține ca să se poată susține o rată a ratărilor; din cele 575 de conținuturi aflate în RDS nu marchează niciunul. | [rezultatele](measurements/oracol-1-rezultate.md), cu predicțiile pre-înregistrate înainte de rulare |
 | **Contractele și `pdp/` nu pot diverge între agent și server** fără ca testele unuia dintre repo-uri să pice. | testele de sincronizare din ambele repo-uri |
 
 [^baza]: Atunci numărătorul era estimat din evenimentele stocate, iar numitorul
@@ -678,18 +679,17 @@ Partea de server a lucrării:
 
 **Treapta T1 și escaladarea reală.** Banda decide azi că un fișier ar escalada,
 dar nimeni nu cere nimic: `next_action` rămâne `"none"`, iar `collect_file_path`
-din directiva de heartbeat e un câmp nefolosit. Rămân, în ordine:
+din directiva de heartbeat e un câmp nefolosit.
 
-1. oracolul: motorul rulat pe fișierul întreg, pentru fiecare conținut din
-   corpus. Motorul din `app/analysis/` e scris și testat: 23 de indicatori
-   structurali din vectorul T1, regulile YARA Forge `core` și un prag fix
-   (`PROTOCOL.md` §3). La fel și scriptul care îl rulează
-   ([measurements/oracol.py](measurements/oracol.py)). Pre-înregistrarea e în
-   [measurements/oracol-1.md](measurements/oracol-1.md): motorul, regulile,
-   predicțiile și criteriile de oprire. Rămâne rularea;
-2. testul offline că T1 poate decide destule fișiere cât să merite;
-3. cererea T1 către agent, într-o versiune nouă a contractului de fir;
-4. motorul chemat de server: pe vectorul primit la T1 și pe fișierul întreg la
+Oracolul e calculat: motorul din `app/analysis/` a rulat pe fișierul întreg,
+pentru fiecare conținut din corpus, după o pre-înregistrare publică
+([oracol-1.md](measurements/oracol-1.md)). Verdictele și ce se poate susține cu
+ele sunt în [oracol-1-rezultate.md](measurements/oracol-1-rezultate.md). Rămân,
+în ordine:
+
+1. testul offline că T1 poate decide destule fișiere cât să merite;
+2. cererea T1 către agent, într-o versiune nouă a contractului de fir;
+3. motorul chemat de server: pe vectorul primit la T1 și pe fișierul întreg la
    T3. Azi serverul nu judecă încă niciun fișier.
 
 **Mașina de stări pe amprentă.** Definită în `PROTOCOL.md` §5: stările unui
