@@ -1,9 +1,9 @@
 # Pre-înregistrările măsurătorilor
 
 Un fișier pe rulare, **comis și împins înainte** de deschiderea etichetei
-rulării (`METRICS.md` §9) sau, pentru oracol, înaintea oricărei rulări de
-protocol (`PROTOCOL.md` §3.6). Data și conținutul commit-ului public sunt
-dovada că predicțiile și condițiile au fost scrise înaintea rezultatelor.
+rulării (`METRICS.md` §9) sau, pentru oracol, înaintea rulării lui
+(`PROTOCOL.md` §3.6). Data și conținutul commit-ului public sunt dovada că
+predicțiile și condițiile au fost scrise înaintea rezultatelor.
 
 De ce aici: `edr-journal` e înghețat din noiembrie 2026, iar notele private nu
 au o dată pe care s-o poată verifica altcineva. Fișa completă, cu discuția și
@@ -35,11 +35,12 @@ din git să arate limpede ce a fost scris înainte și ce după.
 
 ## Oracolul
 
-Pre-înregistrarea oracolului e un fișier propriu, înaintea primei rulări de
-protocol: versiunea motorului, amprenta rulesetului, pragul `θ` și lista
-indicatorilor cu ponderile și dovezile lor. Verdictul pe fiecare amprentă din
-manifest se calculează după ce ea e comisă și se publică separat, ca rezultat,
-tot înaintea primei rulări de protocol.
+Pre-înregistrarea oracolului e un fișier propriu, înaintea rulării lui:
+versiunea motorului cu amprenta codului, versiunea YARA, amprenta rulesetului,
+amprenta tabelului de extensii, pragul `θ` și lista indicatorilor cu ponderile
+și dovezile lor. Verdictul pe fiecare amprentă din manifest se calculează după
+ce ea e comisă și împinsă și se publică separat, ca rezultat, înaintea primei
+rulări de protocol (`PROTOCOL.md` §3.6).
 
 Verdictele le calculează [oracol.py](oracol.py), pe gazda unde stau fișierele,
 cu `requirements-dev.txt` instalat și parola arhivelor în variabila de mediu
