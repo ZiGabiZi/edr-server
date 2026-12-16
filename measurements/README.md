@@ -59,3 +59,18 @@ python -m measurements.oracol --preregistration <fișierul .md> --manifest <mani
 Scriptul nu pornește dacă pre-înregistrarea nu conține amprenta completă a
 motorului, a rulesetului și a tabelului de extensii. Ce nu poate verifica e dacă
 ea a fost comisă și împinsă înainte; asta o arată istoricul din git.
+
+## Testul de putere
+
+Arată dacă T1 și T2 merită să stea pe scară (`PROTOCOL.md` §2.4). Se face offline,
+față de verdictele oracolului, în doi pași, ca al doilea să poată fi refăcut fără
+corpus:
+
+| Scriptul | Ce citește | Ce scrie |
+|---|---|---|
+| [putere.py](putere.py), cu [regiuni.py](regiuni.py) | fișierele corpusului, pe gazdă | `<eticheta>-regiuni.csv`: câți octeți s-ar trimite la T2 și ce reguli se potrivesc |
+| [putere_bilant.py](putere_bilant.py) | tabelul de mai sus și verdictele oracolului | `<eticheta>-bilant.csv`: bilanțul de octeți al fiecărei trepte |
+
+Pre-înregistrarea numește și amprentele celor trei scripturi, fiindcă ele nu intră
+în amprenta motorului. Un test care doar aplică un criteriu fixat în contract poate
+să nu aibă predicții, dacă o spune (`putere-1.md`, secțiunea 6).
