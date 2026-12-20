@@ -74,3 +74,18 @@ corpus:
 Pre-înregistrarea numește și amprentele celor trei scripturi, fiindcă ele nu intră
 în amprenta motorului. Un test care doar aplică un criteriu fixat în contract poate
 să nu aibă predicții, dacă o spune (`putere-1.md`, secțiunea 6).
+
+## YARA pe agent
+
+Compară protocolul de azi cu trei variante în care agentul rulează el regulile
+YARA: câți octeți pleacă, cât timp și câtă memorie costă pe endpoint. E un termen de
+comparație, nu o schimbare de protocol. Se face offline, tot în doi pași:
+
+| Scriptul | Ce citește | Ce scrie |
+|---|---|---|
+| [yara_agent.py](yara_agent.py) | fișierele corpusului, pe gazdă | `<eticheta>-dovezi.csv`, `-timpi.csv`, `-incarcare.csv` și `-vederi.csv` |
+| [yara_agent_bilant.py](yara_agent_bilant.py) | dovezile, vederile și verdictele oracolului | `<eticheta>-bilant.csv`: octeții fiecărei variante, pe braț și pe endpoint |
+
+Prima pre-înregistrare e [yara-agent-1.md](yara-agent-1.md). Timpii nu ies la fel de
+două ori, deci se publică amândouă rulările, iar celelalte tabele trebuie să iasă
+identice.
