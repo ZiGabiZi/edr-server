@@ -76,6 +76,8 @@ e în [contracts/METRICS.md](contracts/METRICS.md).
 | **Histograma prevalenței a reprodus exact predicția** `{1: 363, 2: 64, 3: 21, 5: 1046}`, întâi pe amprente sintetice, apoi pe parc. | condusă cu planul de plasare al corpusului |
 | **Descrierea T1 iese identică pe agent și pe server.** Vectorii de referință ai fixture-urilor din edr-agent se reproduc aici octet cu octet. | testele lui `pdp/` pe Python 3.12 (al serverului), pe Windows și pe Linux |
 | **Oracolul dă același verdict de fiecare dată și nicio alarmă falsă pe cele 1164 de conținuturi benigne.** Două rulări complete pe corpus au ieșit identice octet cu octet. Prinde 88 din cele 330 de malițioase, prea puține ca să se poată susține o rată a ratărilor; din cele 575 de conținuturi aflate în RDS nu marchează niciunul. | [rezultatele](measurements/oracol-1-rezultate.md), cu predicțiile pre-înregistrate înainte de rulare |
+| **T1 merită să stea pe scară, T2 nu.** T1 închide 54 din 919 conținuturi și economisește 54,56 MiB, adică doar 0,19%; T2 închide unul singur și costă mai mult decât aduce. | [testul de putere](measurements/putere-1-rezultate.md), offline |
+| **YARA pe agent ar scădea octeții de la 27,85 GiB la cel mult 37,90 MiB,** dar serverul n-ar mai verifica un `nedetectat`, iar scara ar deveni trivială. E un termen de comparație, nu protocolul. | [comparația](measurements/yara-agent-1-rezultate.md), offline |
 | **Contractele și `pdp/` nu pot diverge între agent și server** fără ca testele unuia dintre repo-uri să pice. | testele de sincronizare din ambele repo-uri |
 
 [^baza]: Atunci numărătorul era estimat din evenimentele stocate, iar numitorul
@@ -684,10 +686,11 @@ din directiva de heartbeat e un câmp nefolosit.
 Oracolul e calculat: motorul din `app/analysis/` a rulat pe fișierul întreg,
 pentru fiecare conținut din corpus, după o pre-înregistrare publică
 ([oracol-1.md](measurements/oracol-1.md)). Verdictele și ce se poate susține cu
-ele sunt în [oracol-1-rezultate.md](measurements/oracol-1-rezultate.md). Rămân,
-în ordine:
+ele sunt în [oracol-1-rezultate.md](measurements/oracol-1-rezultate.md). Testul de
+putere a arătat că T1 rămâne pe scară și T2 iese
+([putere-1-rezultate.md](measurements/putere-1-rezultate.md)). Rămân, în ordine:
 
-1. testul offline că T1 poate decide destule fișiere cât să merite;
+1. contractul actualizat, fără T2 în scara implicită;
 2. cererea T1 către agent, într-o versiune nouă a contractului de fir;
 3. motorul chemat de server: pe vectorul primit la T1 și pe fișierul întreg la
    T3. Azi serverul nu judecă încă niciun fișier.
