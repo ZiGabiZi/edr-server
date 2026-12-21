@@ -26,7 +26,7 @@ Lucrare de licență.
 |---|---|---|---|
 | T0 | amprenta SHA-256 și metadatele, niciun octet de conținut | reputația amprentei, memoria parcului, un verdict deja obținut | implementată și măsurată pe parc |
 | T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | extractorul [`pdp/`](pdp/), identic cu al agentului, e scris și testat, la fel motorul care îl judecă; serverul nu cere încă vectorul |
-| T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | proiectată; e scrisă doar judecata: ce reguli YARA pot rula pe regiuni și ce potriviri se pot folosi |
+| T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | scoasă din scara implicită: la [testul offline](measurements/putere-1-rezultate.md) a costat mai mult decât a economisit |
 | T3 | fișierul întreg, cu amprenta recalculată de server | verdictul complet | proiectată; e scrisă doar judecata fișierului întreg, aceeași ca a oracolului |
 
 Regulile complete (motorul și oracolul, decizia pe treaptă, mașina de stări pe
@@ -688,11 +688,13 @@ pentru fiecare conținut din corpus, după o pre-înregistrare publică
 ([oracol-1.md](measurements/oracol-1.md)). Verdictele și ce se poate susține cu
 ele sunt în [oracol-1-rezultate.md](measurements/oracol-1-rezultate.md). Testul de
 putere a arătat că T1 rămâne pe scară și T2 iese
-([putere-1-rezultate.md](measurements/putere-1-rezultate.md)). Rămân, în ordine:
+([putere-1-rezultate.md](measurements/putere-1-rezultate.md)). Regulile YARA rămân
+pe server: o comparație a măsurat ce s-ar pierde dacă ar rula pe agent
+([yara-agent-1-rezultate.md](measurements/yara-agent-1-rezultate.md)). Rămân, în
+ordine:
 
-1. contractul actualizat, fără T2 în scara implicită;
-2. cererea T1 către agent, într-o versiune nouă a contractului de fir;
-3. motorul chemat de server: pe vectorul primit la T1 și pe fișierul întreg la
+1. cererea T1 către agent, într-o versiune nouă a contractului de fir;
+2. motorul chemat de server: pe vectorul primit la T1 și pe fișierul întreg la
    T3. Azi serverul nu judecă încă niciun fișier.
 
 **Mașina de stări pe amprentă.** Definită în `PROTOCOL.md` §5: stările unui
