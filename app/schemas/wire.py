@@ -46,6 +46,17 @@ De ce curățăm extras după logare:
     Curățarea readuce semantica lui extra="ignore" pentru tot codul de după
     validare. Pe fir nu se schimbă nimic: cheile necunoscute erau aruncate și
     înainte. Se schimbă doar că acum se aude.
+
+De ce un text cu surogat nepereche primește totuși 422:
+    JSON permite "\\ud800", deci schema îl accepta, dar textul nu se poate scrie
+    în UTF-8: baza de date și depozitul de chei eșuau, iar agentul primea 500.
+    500 înseamnă pentru el o eroare temporară, deci retrimitea la nesfârșit un
+    mesaj care nu poate fi stocat niciodată, iar coada din spatele lui aștepta.
+
+    Costul lui 422 descris mai sus e aici cel mic: se pierde un mesaj care oricum
+    nu putea fi păstrat. Un agent corect nu trimite așa ceva, fiindcă scrie calea
+    în forma codată, <D800> (contracts/wire-contract.json, notele modelului
+    event_create_request).
 """
 
 import logging
@@ -80,5 +91,29 @@ class WireModel(BaseModel):
                 sorted(undeclared),
             )
             undeclared.clear()
+
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_text_that_cannot_be_stored(self) -> "WireModel":
+        """
+        Refuză un câmp declarat al cărui text nu se poate scrie în UTF-8.
+
+        Rulează după normalizarea fiecărui câmp, deci un `monitoring` stricat
+        rămâne "unrecognized", nu 422. Mesajul numește câmpul, nu valoarea.
+        """
+        for name in type(self).model_fields:
+            value = getattr(self, name)
+
+            if not isinstance(value, str):
+                continue
+
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError(
+                    f"{name} conține un surogat UTF-16 nepereche, care nu se "
+                    f"poate scrie în UTF-8, deci nu poate fi stocat."
+                ) from None
 
         return self

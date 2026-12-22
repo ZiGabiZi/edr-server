@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from app.routes import agents, events, heartbeat, metrics, runs
 from app.services import event_store, reputation_store
 from app.services.reputation_disposition import REPUTATION_UNAVAILABLE
+from app.validation_response import install_validation_response
 from app.wire_middleware import install_wire_accounting
 
 
@@ -142,6 +143,10 @@ def health_check() -> dict:
 # nu ajunge la nicio ruta, dar octetii ei au parasit endpoint-ul si au ajuns
 # aici. Vezi app/wire_middleware.py pentru de ce nu se numara in rute.
 install_wire_accounting(app)
+
+# Un refuz care nu se poate serializa ar pleca drept 500, iar agentul l-ar
+# reîncerca la nesfârșit. Vezi app/validation_response.py.
+install_validation_response(app)
 
 
 app.include_router(agents.router)
