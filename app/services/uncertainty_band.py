@@ -6,7 +6,7 @@ Ce face și ce NU face:
     Pentru fiecare eveniment cu hash, decide și consemnează ce s-ar întâmpla la
     T0: se închide sau urcă pe scară. Nu escaladează nimic în realitate — pe fir
     `next_action` rămâne "none" — iar decizia stă în depozit (`event_band`), nu
-    în răspuns. Contractul rămâne v12.
+    în răspuns.
 
 De ce un tabel de decizie și nu un scor (B1):
     Un scor ponderat ar avea ponderi alese după date, iar cifra publicată ar

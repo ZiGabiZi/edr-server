@@ -28,6 +28,11 @@ from typing import Optional
 import pytest
 
 from app.schemas.agent import AgentRegisterRequest
+from app.schemas.disclosure import (
+    DisclosureAnswer,
+    DisclosureAnswerResponse,
+    DisclosureRequest,
+)
 from app.schemas.event import (
     EventCreateRequest,
     EventCreateResponse,
@@ -111,6 +116,9 @@ PEER_REQUIRED_ENV_VAR = "EDR_REQUIRE_PEER_REPO"
 # test_every_contract_model_is_bound_to_a_schema păzește exact asta.
 CONTRACT_MODELS = {
     "agent_register_request": AgentRegisterRequest,
+    "disclosure_answer": DisclosureAnswer,
+    "disclosure_answer_response": DisclosureAnswerResponse,
+    "disclosure_request": DisclosureRequest,
     "event_create_request": EventCreateRequest,
     "event_create_response": EventCreateResponse,
     "heartbeat_request": HeartbeatRequest,

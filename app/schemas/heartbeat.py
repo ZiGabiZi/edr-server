@@ -1,8 +1,9 @@
 import logging
 
-from pydantic import BaseModel, field_validator
-from typing import Optional
+from pydantic import BaseModel, Field, field_validator
+from typing import List, Optional
 
+from app.schemas.disclosure import DisclosureRequest
 from app.schemas.wire import WireModel
 
 
@@ -106,3 +107,5 @@ class HeartbeatResponse(BaseModel):
     failed_attempts: int = 0            # câte heartbeat-uri au eșuat în ultima cadență (ex: timeout)
     silence_seconds: float = 0.0        # cât timp a trecut de la ultimul heartbeat reușit
     continuity_lost: bool = False       # serverul nu poate garanta continuitatea (agent fara incarnare)
+    # Cererile de dovezi deschise ale agentului (v13), repetate la fiecare heartbeat.
+    disclosure_requests: List[DisclosureRequest] = Field(default_factory=list)
