@@ -13,6 +13,9 @@ OFFLINE_AFTER_S = 90
 
 HEARTBEAT_INTERVAL_SECONDS = 10
 
+# Registrul agenților e gol după o repornire a serverului.
+_started_at = datetime.now(timezone.utc)
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -429,6 +432,20 @@ def _derive_status(agent: Dict[str, Any]) -> str:
     if age_seconds < OFFLINE_AFTER_S:
         return "degraded"
     return "offline"
+
+
+def is_offline(agent_id: str, now: datetime) -> bool:
+    """
+    Agentul tace de cel puțin OFFLINE_AFTER_S.
+
+    Tăcerea se numără cel mult de la pornirea serverului: altfel, imediat după o
+    repornire, fiecare agent ar părea oprit înainte să fi avut timp să se anunțe.
+    """
+    with agents_lock:
+        last_seen = _parse_timestamp(agents_store.get(agent_id, {}).get("last_seen"))
+
+    heard = max(last_seen or _started_at, _started_at)
+    return (now - heard).total_seconds() >= OFFLINE_AFTER_S
 
 
 # Câmpuri de pe înregistrare care NU ies pe GET /api/agents, ruta publică de

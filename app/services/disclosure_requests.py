@@ -22,7 +22,7 @@ import logging
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 from uuid import uuid4
 
 from app.services.agent_service import HEARTBEAT_INTERVAL_SECONDS
@@ -37,6 +37,8 @@ EXPIRES_AFTER = timedelta(seconds=30 * HEARTBEAT_INTERVAL_SECONDS)
 # Singura treaptă pe care o cere contractul v13.
 _TIER = "T1"
 
+REFUSED_POLICY = "refused_policy"
+
 # Rezultatele pe care le poate da agentul (contracts/PROTOCOL.md §6.3).
 AGENT_OUTCOMES = frozenset({
     "ok",
@@ -44,7 +46,7 @@ AGENT_OUTCOMES = frozenset({
     "content_changed",
     "content_unreadable",
     "refused_unknown",
-    "refused_policy",
+    REFUSED_POLICY,
     "unsupported",
     "agent_error",
 })
@@ -52,9 +54,10 @@ AGENT_OUTCOMES = frozenset({
 # Rezultatele pe care le pune serverul.
 INVALID_ANSWER = "invalid_answer"
 EXPIRED = "expired"
+AGENT_OFFLINE = "agent_offline"
 
 _ANSWERED = AGENT_OUTCOMES | {INVALID_ANSWER}
-_OUTCOMES = _ANSWERED | {EXPIRED}
+_OUTCOMES = _ANSWERED | {EXPIRED, AGENT_OFFLINE}
 
 
 @dataclass(frozen=True)
@@ -116,7 +119,7 @@ def open_request(
             agent_id,
             client_event_id,
             int(confirmation),
-            _stamp(now),
+            stamp(now),
         ),
     )
     return request if cursor.rowcount == 1 else None
@@ -144,7 +147,7 @@ def requests_to_send(
     )
     connection.executemany(
         "UPDATE disclosure_requests SET first_sent_at = ? WHERE request_id = ?",
-        [(_stamp(now), request.request_id) for request in waiting],
+        [(stamp(now), request.request_id) for request in waiting],
     )
     return sent + waiting
 
@@ -210,7 +213,7 @@ def close_request(
         SET closed_at = ?, outcome = ?, closed_run_id = ?, answer_bytes = ?
         WHERE request_id = ? AND closed_at IS NULL
         """,
-        (_stamp(now), outcome, run_id, answer_bytes or None, request_id),
+        (stamp(now), outcome, run_id, answer_bytes or None, request_id),
     )
     if cursor.rowcount != 1:
         raise EventStoreError(f"Disclosure request {request_id!r} is not open")
@@ -229,6 +232,41 @@ def expire_requests(
     for request in expired:
         close_request(connection, request.request_id, EXPIRED, run_id, now)
     return expired
+
+
+def agents_with_open_requests(connection: sqlite3.Connection) -> List[str]:
+    rows = connection.execute(
+        "SELECT DISTINCT agent_id FROM disclosure_requests WHERE closed_at IS NULL"
+    )
+    return [agent_id for (agent_id,) in rows]
+
+
+def open_requests_of(
+    connection: sqlite3.Connection, agent_id: str
+) -> Tuple[List[Request], List[Request]]:
+    """Cererile deschise ale agentului: cele trimise și cele care așteaptă."""
+    return (
+        _open_requests(
+            connection, "agent_id = ? AND first_sent_at IS NOT NULL", (agent_id,)
+        ),
+        _open_requests(
+            connection, "agent_id = ? AND first_sent_at IS NULL", (agent_id,)
+        ),
+    )
+
+
+def closed_requests(
+    connection: sqlite3.Connection, content: Content
+) -> List[Tuple[Request, str]]:
+    """Cererile încheiate pentru un conținut, fiecare cu rezultatul ei."""
+    rows = connection.execute(
+        f"""
+        SELECT {_COLUMNS}, outcome FROM disclosure_requests
+        WHERE sha256 = ? AND extension_class = ? AND closed_at IS NOT NULL
+        """,
+        (bytes.fromhex(content.sha256), content.extension_class),
+    )
+    return [(_request(columns), outcome) for *columns, outcome in rows]
 
 
 _COLUMNS = (
@@ -264,7 +302,7 @@ def _request(columns: Sequence) -> Request:
     )
 
 
-def _stamp(moment: datetime) -> str:
+def stamp(moment: datetime) -> str:
     """UTC, mereu cu microsecunde: așa, ordinea textelor e ordinea în timp."""
     if moment.tzinfo is None:
         raise ValueError("The moment has no time zone")
@@ -273,4 +311,4 @@ def _stamp(moment: datetime) -> str:
 
 def _oldest_valid(now: datetime) -> str:
     """O cerere trimisă atunci sau mai devreme a expirat."""
-    return _stamp(now - EXPIRES_AFTER)
+    return stamp(now - EXPIRES_AFTER)

@@ -340,6 +340,43 @@ _SCHEMA = (
     CREATE UNIQUE INDEX IF NOT EXISTS idx_disclosure_requests_open
     ON disclosure_requests (sha256, extension_class) WHERE closed_at IS NULL
     """,
+    # Cererile încheiate ale unui conținut, citite la fiecare alegere a agentului.
+    """
+    CREATE INDEX IF NOT EXISTS idx_disclosure_requests_closed
+    ON disclosure_requests (sha256, extension_class) WHERE closed_at IS NOT NULL
+    """,
+    # Ultimul eveniment prin care fiecare agent a raportat un conținut. Regulile
+    # sunt în content_state.py.
+    #
+    # `prevalence` nu ajunge: cererea numește un eveniment, iar același sha256 cu
+    # altă clasă de extensie e alt conținut.
+    """
+    CREATE TABLE IF NOT EXISTS content_reports (
+        sha256          BLOB NOT NULL,
+        extension_class TEXT NOT NULL,
+        agent_id        TEXT NOT NULL,
+        client_event_id TEXT NOT NULL,
+        reported_at     TEXT NOT NULL,
+
+        CHECK (length(sha256) = 32),
+
+        PRIMARY KEY (sha256, extension_class, agent_id)
+    ) WITHOUT ROWID
+    """,
+    # Starea fiecărui conținut trimis la analiză, una pentru tot parcul.
+    # Vocabularul nu are CHECK din același motiv ca la cereri: crește cu treptele.
+    """
+    CREATE TABLE IF NOT EXISTS content_states (
+        sha256          BLOB NOT NULL,
+        extension_class TEXT NOT NULL,
+        state           TEXT NOT NULL,
+        changed_at      TEXT NOT NULL,
+
+        CHECK (length(sha256) = 32),
+
+        PRIMARY KEY (sha256, extension_class)
+    ) WITHOUT ROWID
+    """,
 )
 
 
