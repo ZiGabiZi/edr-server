@@ -485,6 +485,10 @@ nou, serverul întreabă de fiecare conținut rămas în `hold`, iar cele necuno
 pleacă la analiză (`PROTOCOL.md` §5.8). Decizia evenimentului rămâne `hold`; ce s-a
 aflat după apare în `band.held_contents`.
 
+**Un fișier redenumit nu e cerut din nou, dacă se poate.** La PE, msi, lnk și arhive,
+extensia schimbă un singur steag din vector, deci serverul judecă fișierul din dovada
+pe care o are (`PROTOCOL.md` §3.7). La scripturi și html o cere din nou.
+
 Cifra publicată e **tabelul**, în secțiunea `band` (`METRICS.md` 3.7): celulele
 dispoziție × văzut înainte × prevalență la sosire, din care se citește orice
 politică fără altă rulare. Alături stau ambele politici pre-înregistrate

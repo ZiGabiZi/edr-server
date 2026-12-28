@@ -61,9 +61,10 @@ INVALID_ANSWER = "invalid_answer"
 EXPIRED = "expired"
 AGENT_OFFLINE = "agent_offline"
 REPORT_TOO_OLD = "report_too_old"
+EVIDENCE_KNOWN = "evidence_known"
 
 # Cererea s-a încheiat fără ca agentul să fi avut ocazia să răspundă.
-NEVER_ASKED = frozenset({AGENT_OFFLINE, REPORT_TOO_OLD})
+NEVER_ASKED = frozenset({AGENT_OFFLINE, REPORT_TOO_OLD, EVIDENCE_KNOWN})
 
 # Cererea s-a încheiat cu un răspuns, bun sau greșit.
 ANSWERED = AGENT_OUTCOMES | {INVALID_ANSWER}
@@ -313,6 +314,15 @@ def waiting_on_old_reports(
         connection,
         f"first_sent_at IS NULL AND {_REPORT_TOO_OLD}",
         (stamp(now - REPORT_VALID_FOR),),
+    )
+
+
+def waiting_for_bytes(connection: sqlite3.Connection, sha256: str) -> List[Request]:
+    """Cererile netrimise pentru aceiași octeți, sub orice extensie."""
+    return _open_requests(
+        connection,
+        "first_sent_at IS NULL AND sha256 = ?",
+        (bytes.fromhex(sha256),),
     )
 
 

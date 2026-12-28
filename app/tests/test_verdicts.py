@@ -49,9 +49,12 @@ INJECTION = PE_IMP_ALLOC | PE_IMP_WRITE | PE_IMP_THREAD
 MALICIOUS = {"section_flags": PE_SECTION_WX, "import_flags": INJECTION}
 
 
-def _pe(**block):
-    vector = make_vector(Family.PE, **block)
+def _encode(vector):
     return encode_vector(vector.family, vector.flags, vector.general, vector.block)
+
+
+def _pe(**block):
+    return _encode(make_vector(Family.PE, **block))
 
 
 @pytest.fixture(autouse=True)
@@ -163,11 +166,16 @@ def test_a_policy_that_closes_undetected_files_is_recorded_too(monkeypatch, capl
 
 
 def test_the_same_bytes_under_another_extension_are_judged_apart():
-    script = Content(FILE.sha256, "ps1")
-    _answer("agent-1", _pe())
-    _answer("agent-1", _pe(**MALICIOUS), script)
+    """Un text e citit ca script doar sub extensia lui."""
+    text, script = Content(FILE.sha256, "necunoscută"), Content(FILE.sha256, "ps1")
+    _answer("agent-1", _encode(make_vector(Family.OTHER)), text)
+    _answer(
+        "agent-1",
+        _encode(make_vector(Family.SCRIPT, download_tokens=1, dynamic_exec_tokens=1)),
+        script,
+    )
 
-    assert (_state(), _state(script)) == (UNDECIDED_BY_POLICY, CLOSED)
+    assert (_state(text), _state(script)) == (UNDECIDED_BY_POLICY, CLOSED)
     assert _rows("SELECT extension_class FROM verdicts") == [("ps1",)]
 
 
@@ -223,12 +231,16 @@ def test_a_verdict_is_never_overwritten():
     _answer("agent-1", _pe(**MALICIOUS))
     before = _rows("SELECT * FROM verdicts")
     later = datetime.now(timezone.utc) + timedelta(minutes=1)
-    other = ledger.Request("alta", FILE, "T1", "agent-2", "ev-agent-2", False)
 
     with pytest.raises(EventStoreError):
         with event_store.transaction() as connection:
             verdicts.record_verdict(
-                connection, other, verdicts.judge_vector(_pe(**MALICIOUS)), later
+                connection,
+                FILE,
+                "T1",
+                "alta",
+                verdicts.judge_vector(_pe(**MALICIOUS)),
+                later,
             )
 
     assert _rows("SELECT * FROM verdicts") == before
