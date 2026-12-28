@@ -284,7 +284,9 @@ def test_agent_builder_always_declares_hash_status_when_file_path_is_present():
 
     hasher = file_hasher.FileHasher(
         tracker=settle_tracker.SettleTracker(),
-        event_callback=captured.append,
+        # Pe langa payload, agentul isi poate trece lui insusi si alte date
+        # despre fisier. Ele nu pleaca pe fir, deci aici nu conteaza.
+        event_callback=lambda payload, *_: captured.append(payload),
         agent_id="a1",
         agent_instance_id="i1",
         logger=logging.getLogger("test"),
