@@ -19,7 +19,7 @@ import app.services.disclosure_requests as ledger
 import app.services.event_store as event_store
 import app.services.measurement_run as measurement_run
 from app.services.auth_service import AGENT_KEY_HEADER
-from app.services.content_state import EVIDENCE_RECEIVED, REQUESTED
+from app.services.content_state import REQUESTED, UNDECIDED_BY_POLICY
 from app.services.disclosure_requests import AGENT_OUTCOMES, INVALID_ANSWER, Content
 from pdp import extract_vector
 
@@ -134,7 +134,7 @@ def test_the_evidence_is_kept_exactly_as_it_came(park, request_id):
 
     assert response.status_code == 200, response.text
     assert response.json() == {"next_action": "none"}
-    assert _state() == EVIDENCE_RECEIVED
+    assert _state() == UNDECIDED_BY_POLICY
     assert _asked() == []
     assert _rows("SELECT * FROM t1_evidence") == [(request_id, VECTOR, VERSION)]
     assert _rows(
@@ -178,7 +178,7 @@ def test_a_new_report_does_not_ask_for_evidence_already_received(park, request_i
             datetime.now(timezone.utc),
         )
     assert _asked() == []
-    assert _state() == EVIDENCE_RECEIVED
+    assert _state() == UNDECIDED_BY_POLICY
 
 
 # ── Răspunsuri greșite ───────────────────────────────────────────────────────

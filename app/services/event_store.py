@@ -376,6 +376,27 @@ _SCHEMA = (
         CHECK (length(vector) BETWEEN 1 AND 128)
     )
     """,
+    # Verdictele motorului. Cheia e cea din contracts/PROTOCOL.md §3.6: aceeași
+    # dovadă, judecată de alt motor sau cu alte reguli, dă alt rând.
+    #
+    # request_id spune din dovada cui vine verdictul.
+    """
+    CREATE TABLE IF NOT EXISTS verdicts (
+        sha256          BLOB NOT NULL,
+        extension_class TEXT NOT NULL,
+        engine          TEXT NOT NULL,
+        ruleset         TEXT NOT NULL,
+        tier            TEXT NOT NULL,
+        verdict         TEXT NOT NULL,
+        score           INTEGER NOT NULL,
+        indicators      TEXT NOT NULL,
+        request_id      TEXT NOT NULL,
+        decided_at      TEXT NOT NULL,
+
+        PRIMARY KEY (sha256, extension_class, engine, ruleset, tier),
+        CHECK (length(sha256) = 32)
+    ) WITHOUT ROWID
+    """,
     # Starea fiecărui conținut trimis la analiză, una pentru tot parcul.
     # Vocabularul nu are CHECK din același motiv ca la cereri: crește cu treptele.
     """

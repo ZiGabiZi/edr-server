@@ -10,11 +10,11 @@ minte dacă analiza e deja în lucru și pe cine să întrebe (contracts/PROTOCO
     - dacă toți cei rămași sunt opriți, cererea așteaptă întoarcerea lor;
     - dacă nu mai e nimeni, conținutul rămâne nedecis.
 
-Starea `esuat` din contract nu apare în bază: eșecul unui agent și ce urmează după
-el se scriu în aceeași tranzacție.
+Stările `esuat` și `notat_T1` din contract nu apar în bază: eșecul unui agent sau
+sosirea dovezii și ce urmează după ele se scriu în aceeași tranzacție.
 
-Ce nu face modulul: nu verifică dovezile și nu dă verdicte. Ca la evidența
-cererilor, funcțiile primesc conexiunea din event_store.transaction().
+Ce nu face modulul: nu verifică forma dovezilor. Ca la evidența cererilor,
+funcțiile primesc conexiunea din event_store.transaction().
 """
 
 import sqlite3
@@ -23,11 +23,13 @@ from datetime import datetime, timedelta
 from typing import Callable, List, Optional, Tuple
 
 import app.services.disclosure_requests as ledger
+from app.analysis import Decision, Judgement
 from app.services.disclosure_requests import Content, Request, stamp
+from app.services.verdicts import judge_vector, record_verdict
 
 
 REQUESTED = "cerut_T1"
-EVIDENCE_RECEIVED = "notat_T1"
+CLOSED = "inchis"
 UNDECIDED_TECHNICAL = "nedecis_tehnic"
 UNDECIDED_BY_POLICY = "nedecis_sub_politica"
 
@@ -95,12 +97,16 @@ def request_evidence(
     Raportarea trebuie să fie deja scrisă cu record_report.
     """
     state = state_of(connection, content)
-    if state in (REQUESTED, EVIDENCE_RECEIVED):
+    if state == REQUESTED:
+        return
+    asked = _asked(connection, content)
+    # Dovada e deja aici: ori există un verdict, ori îl oprește plafonul serverului.
+    if any(outcome == ledger.OK for _, outcome in asked):
         return
     # După un refuz, doar un agent încă neîntrebat redeschide analiza. Altfel, cel
     # care refuză ar fi întrebat din nou la fiecare salvare a fișierului.
     if state == UNDECIDED_BY_POLICY and any(
-        request.agent_id == agent_id for request, _ in _asked(connection, content)
+        request.agent_id == agent_id for request, _ in asked
     ):
         return
 
@@ -114,8 +120,8 @@ def record_evidence(
     run_id: str,
     now: datetime,
     answer_bytes: Optional[int] = None,
-) -> None:
-    """Încheie cererea cu dovada primită."""
+) -> Judgement:
+    """Încheie cererea cu dovada primită și judecă fișierul după ea."""
     ledger.close_request(
         connection, request.request_id, ledger.OK, run_id, now, answer_bytes
     )
@@ -124,7 +130,15 @@ def record_evidence(
         " VALUES (?, ?, ?)",
         (request.request_id, evidence.vector, evidence.extractor_version),
     )
-    _set_state(connection, request.content, EVIDENCE_RECEIVED, now)
+
+    judgement = judge_vector(evidence.vector)
+    if judgement.decision is Decision.UNDECIDED_UNDER_POLICY:
+        state = UNDECIDED_BY_POLICY
+    else:
+        record_verdict(connection, request, judgement, now)
+        state = CLOSED
+    _set_state(connection, request.content, state, now)
+    return judgement
 
 
 def fail_request(

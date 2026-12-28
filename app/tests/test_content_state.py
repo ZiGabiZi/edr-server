@@ -18,7 +18,7 @@ import app.services.content_state as content_state
 import app.services.disclosure_requests as ledger
 import app.services.event_store as event_store
 from app.services.content_state import (
-    EVIDENCE_RECEIVED,
+    CLOSED,
     REQUESTED,
     UNDECIDED_BY_POLICY,
     UNDECIDED_TECHNICAL,
@@ -119,8 +119,8 @@ def test_the_states_are_the_ones_in_the_contract():
     table = PROTOCOL.read_text(encoding="utf-8").split("### 5.1 ")[1].split("### 5.2 ")[0]
     states = set(re.findall(r"^\| `(\w+)` \|", table, re.MULTILINE))
 
-    assert {UNDECIDED_TECHNICAL, UNDECIDED_BY_POLICY} <= states
-    assert {s.replace("T1", "Tk") for s in (REQUESTED, EVIDENCE_RECEIVED)} <= states
+    assert {CLOSED, UNDECIDED_TECHNICAL, UNDECIDED_BY_POLICY} <= states
+    assert REQUESTED.replace("T1", "Tk") in states
 
 
 # ── Pe cine întreabă serverul ────────────────────────────────────────────────
