@@ -34,6 +34,7 @@ from typing import Callable, List, Optional, Tuple
 import app.services.disclosure_requests as ledger
 from app.analysis import Decision, Judgement
 from app.services.disclosure_requests import Content, Request, stamp
+from app.services.event_store import warn_after_commit
 from app.services.evidence import (
     Evidence,
     KnownEvidence,
@@ -283,7 +284,8 @@ def _settle(
     if contradicted or judgement.decision is Decision.UNDECIDED_UNDER_POLICY:
         # Contradicția a fost scrisă deja în jurnal, cu agenții ei.
         if not contradicted and state_of(connection, content) == CLOSED:
-            logger.warning(
+            warn_after_commit(
+                logger,
                 "The verdict on content %s (%s) is withdrawn: the evidence of agent "
                 "%r, which decides now, does not reach one.",
                 content.sha256,
@@ -315,7 +317,8 @@ def _close(
     )
     _set_state(connection, content, CLOSED, now)
     if is_new and judgement.decision is Decision.MALICIOUS:
-        logger.warning(
+        warn_after_commit(
+            logger,
             "Content %s (%s) judged malicious from the evidence of agent %r: "
             "score %d, indicators %s.",
             content.sha256,

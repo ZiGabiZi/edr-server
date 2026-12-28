@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from app.services.disclosure_requests import Content, Request
+from app.services.event_store import warn_after_commit
 from app.services.verdicts import vector_for_class
 from pdp import SCHEMA_VERSION
 
@@ -117,7 +118,8 @@ def store_evidence(
         (request.request_id, result),
     )
     if result == CONTRADICTED:
-        logger.warning(
+        warn_after_commit(
+            logger,
             "Agent %r gave other evidence than %s for content %s (%s), with the same "
             "extractor: one of them is wrong. The content stays undecided.",
             request.agent_id,

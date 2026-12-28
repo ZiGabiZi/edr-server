@@ -510,6 +510,9 @@ _lock = threading.Lock()
 _connection: Optional[sqlite3.Connection] = None
 _db_path: Optional[str] = None
 
+# Avertismentele despre ce scrie tranzacția în curs. Sub `_lock`, ca ea.
+_held_warnings: List[Tuple[logging.Logger, str, Tuple[Any, ...]]] = []
+
 
 def configured_path() -> str:
     """Calea bazei, din mediu dacă e dată, altfel cea implicită."""
@@ -567,6 +570,38 @@ def _connection_locked() -> sqlite3.Connection:
     return _connection
 
 
+def warn_after_commit(source: logging.Logger, message: str, *arguments: Any) -> None:
+    """
+    Scrie avertismentul în jurnal abia după ce tranzacția în curs e confirmată.
+
+    Pentru avertismentele despre ce s-a scris în bază. Altfel, dacă tranzacția se
+    anulează, jurnalul ar anunța un verdict care nu există, din nou la fiecare
+    reîncercare a agentului. Se cheamă numai din interiorul unei tranzacții.
+
+    Jurnalul rămâne pentru oameni: dacă serverul cade imediat după confirmare,
+    avertismentul se pierde, iar verdictul e doar în bază.
+    """
+    _held_warnings.append((source, message, arguments))
+
+
+@contextmanager
+def _writing() -> Iterator[None]:
+    """Ține lacătul cât se scrie; avertismentele ies după eliberarea lui."""
+    with _lock:
+        yield
+        confirmed = _held_warnings.copy()
+        _held_warnings.clear()
+
+    for source, message, arguments in confirmed:
+        source.warning(message, *arguments)
+
+
+def _roll_back_locked(connection: sqlite3.Connection) -> None:
+    """Anulează tranzacția, cu tot cu avertismentele despre ce scrisese."""
+    _held_warnings.clear()
+    connection.rollback()
+
+
 @contextmanager
 def transaction() -> Iterator[sqlite3.Connection]:
     """
@@ -576,7 +611,7 @@ def transaction() -> Iterator[sqlite3.Connection]:
     Înăuntru nu se cheamă celelalte funcții publice de aici: `_lock` nu e
     reentrant, deci s-ar aștepta la nesfârșit.
     """
-    with _lock:
+    with _writing():
         connection = _connection_locked()
 
         try:
@@ -585,7 +620,7 @@ def transaction() -> Iterator[sqlite3.Connection]:
         except BaseException as error:
             # Orice excepție, din același motiv ca la insert_event: conexiunea e
             # comună, deci o tranzacție rămasă deschisă ar confirma-o altcineva.
-            connection.rollback()
+            _roll_back_locked(connection)
 
             if isinstance(error, sqlite3.Error):
                 raise EventStoreError(f"The transaction failed: {error}") from error
@@ -662,7 +697,7 @@ def insert_event(
     """
     client_event_id = event.get("client_event_id")
 
-    with _lock:
+    with _writing():
         connection = _connection_locked()
 
         try:
@@ -679,7 +714,7 @@ def insert_event(
 
                 # Alt proces a inserat același identificator după căutarea de
                 # mai sus. Vederea de acum e a unei retransmisii, deci se anulează.
-                connection.rollback()
+                _roll_back_locked(connection)
                 existing = _event_by_client_id_locked(connection, client_event_id)
 
             if existing is None:
@@ -711,7 +746,7 @@ def insert_event(
             # Orice excepție, nu doar cele SQLite: conexiunea e comună, deci o
             # tranzacție lăsată deschisă ar fi confirmată de următorul commit al
             # altcuiva, cu tot cu vederea evenimentului care n-a mai ajuns.
-            connection.rollback()
+            _roll_back_locked(connection)
 
             if isinstance(error, sqlite3.Error):
                 raise EventStoreError(f"Could not store event: {error}") from error
