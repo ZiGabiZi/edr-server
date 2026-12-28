@@ -104,8 +104,9 @@ import logging
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 
 logger = logging.getLogger(__name__)
@@ -300,6 +301,45 @@ _SCHEMA = (
         sha256          TEXT
     )
     """,
+    # Cererile de dovezi trimise agenților. Regulile sunt în disclosure_requests.py.
+    #
+    # `opened_at` e momentul în care cererea a intrat la rând, `first_sent_at` cel
+    # în care a plecat prima oară, iar `closed_at` cel în care s-a încheiat.
+    # `closed_run_id` și `answer_bytes` țin rularea și corpul răspunsului: din ele
+    # se pot reface octeții T1 ai fiecărui endpoint după o repornire.
+    #
+    # `outcome` nu are CHECK pe vocabular, spre deosebire de `event_band`. Lista
+    # crește odată cu treptele, iar un CHECK nu se poate schimba pe o bază deja
+    # scrisă; o verifică modulul, la scriere.
+    """
+    CREATE TABLE IF NOT EXISTS disclosure_requests (
+        request_id      TEXT NOT NULL PRIMARY KEY,
+        sha256          BLOB NOT NULL,
+        extension_class TEXT NOT NULL,
+        tier            TEXT NOT NULL,
+        agent_id        TEXT NOT NULL,
+        client_event_id TEXT NOT NULL,
+        confirmation    INTEGER NOT NULL,
+        opened_at       TEXT NOT NULL,
+        first_sent_at   TEXT,
+        closed_at       TEXT,
+        outcome         TEXT,
+        closed_run_id   TEXT,
+        answer_bytes    INTEGER,
+
+        CHECK (length(sha256) = 32),
+        CHECK (confirmation IN (0, 1)),
+        CHECK ((closed_at IS NULL) = (outcome IS NULL)),
+        CHECK ((closed_at IS NULL) = (closed_run_id IS NULL)),
+        CHECK (answer_bytes > 0)
+    )
+    """,
+    # O singură cerere deschisă pe conținut. Regula stă în bază, nu doar în cod:
+    # doi agenți care raportează același fișier în aceeași secundă produc una.
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_disclosure_requests_open
+    ON disclosure_requests (sha256, extension_class) WHERE closed_at IS NULL
+    """,
 )
 
 
@@ -396,6 +436,32 @@ def _connection_locked() -> sqlite3.Connection:
         logger.info("Event store opened at %s.", _db_path)
 
     return _connection
+
+
+@contextmanager
+def transaction() -> Iterator[sqlite3.Connection]:
+    """
+    Conexiunea depozitului, cu lacătul deținut, pentru mai mulți pași care se
+    confirmă împreună sau deloc.
+
+    Înăuntru nu se cheamă celelalte funcții publice de aici: `_lock` nu e
+    reentrant, deci s-ar aștepta la nesfârșit.
+    """
+    with _lock:
+        connection = _connection_locked()
+
+        try:
+            yield connection
+            connection.commit()
+        except BaseException as error:
+            # Orice excepție, din același motiv ca la insert_event: conexiunea e
+            # comună, deci o tranzacție rămasă deschisă ar confirma-o altcineva.
+            connection.rollback()
+
+            if isinstance(error, sqlite3.Error):
+                raise EventStoreError(f"The transaction failed: {error}") from error
+
+            raise
 
 
 def _row_to_event(event_id: int, payload: str) -> Dict[str, Any]:

@@ -1,0 +1,276 @@
+"""
+Evidența cererilor de dovezi: ce s-a cerut, cui și cum s-a încheiat.
+====================================================================
+
+O cerere trece prin trei momente:
+    - e deschisă pentru un agent și așteaptă;
+    - pleacă în răspunsul la heartbeat, iar de atunci îi curge termenul;
+    - se încheie cu un rezultat: al agentului sau al serverului.
+
+Regulile (contracts/PROTOCOL.md §5.4, §5.6 și §6.4):
+    - un conținut are cel mult o cerere deschisă, în tot parcul. O impune baza;
+    - un agent are cel mult 8 cereri trimise și neîncheiate. Restul așteaptă;
+    - o cerere expiră la 5 minute de la prima trimitere, nu de la deschidere:
+      așteptarea de pe server nu e vina agentului.
+
+Ce nu face modulul: nu alege agentul, nu judecă dovada și nu ține starea
+conținutului. De aceea funcțiile primesc conexiunea din event_store.transaction():
+cine le cheamă poate schimba și restul în aceeași tranzacție.
+"""
+
+import logging
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional, Sequence
+from uuid import uuid4
+
+from app.services.agent_service import HEARTBEAT_INTERVAL_SECONDS
+from app.services.event_store import EventStoreError
+
+
+logger = logging.getLogger(__name__)
+
+MAX_SENT_PER_AGENT = 8
+EXPIRES_AFTER = timedelta(seconds=30 * HEARTBEAT_INTERVAL_SECONDS)
+
+# Singura treaptă pe care o cere contractul v13.
+_TIER = "T1"
+
+# Rezultatele pe care le poate da agentul (contracts/PROTOCOL.md §6.3).
+AGENT_OUTCOMES = frozenset({
+    "ok",
+    "content_gone",
+    "content_changed",
+    "content_unreadable",
+    "refused_unknown",
+    "refused_policy",
+    "unsupported",
+    "agent_error",
+})
+
+# Rezultatele pe care le pune serverul.
+INVALID_ANSWER = "invalid_answer"
+EXPIRED = "expired"
+
+_ANSWERED = AGENT_OUTCOMES | {INVALID_ANSWER}
+_OUTCOMES = _ANSWERED | {EXPIRED}
+
+
+@dataclass(frozen=True)
+class Content:
+    """Amprenta împreună cu clasa extensiei: aceiași octeți pot primi alt scor."""
+
+    sha256: str
+    extension_class: str
+
+
+@dataclass(frozen=True)
+class Request:
+    request_id: str
+    content: Content
+    tier: str
+    agent_id: str
+    client_event_id: str
+    confirmation: bool
+
+
+class RequestGone(Exception):
+    """Serverul nu mai așteaptă răspunsul sau nu l-a așteptat niciodată de la el."""
+
+
+class AlreadyAnswered(Exception):
+    """Agentul a răspuns deja la cererea aceasta."""
+
+
+def open_request(
+    connection: sqlite3.Connection,
+    content: Content,
+    agent_id: str,
+    client_event_id: str,
+    now: datetime,
+    confirmation: bool = False,
+) -> Optional[Request]:
+    """Pune o cerere la rând; None dacă pentru conținut e deja una deschisă."""
+    request = Request(
+        request_id=str(uuid4()),
+        content=content,
+        tier=_TIER,
+        agent_id=agent_id,
+        client_event_id=client_event_id,
+        confirmation=confirmation,
+    )
+    cursor = connection.execute(
+        """
+        INSERT INTO disclosure_requests
+            (request_id, sha256, extension_class, tier, agent_id,
+             client_event_id, confirmation, opened_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (sha256, extension_class) WHERE closed_at IS NULL DO NOTHING
+        """,
+        (
+            request.request_id,
+            bytes.fromhex(content.sha256),
+            content.extension_class,
+            request.tier,
+            agent_id,
+            client_event_id,
+            int(confirmation),
+            _stamp(now),
+        ),
+    )
+    return request if cursor.rowcount == 1 else None
+
+
+def requests_to_send(
+    connection: sqlite3.Connection, agent_id: str, now: datetime
+) -> List[Request]:
+    """
+    Cererile din următorul răspuns la heartbeat al agentului.
+
+    Întâi cele trimise deja, fiindcă un răspuns la heartbeat se poate pierde, apoi
+    cele mai vechi din așteptare, cât mai e loc. Celor din urmă le pornește acum
+    termenul.
+    """
+    sent = _open_requests(
+        connection,
+        "agent_id = ? AND first_sent_at > ?",
+        (agent_id, _oldest_valid(now)),
+    )
+    # LIMIT negativ înseamnă în SQLite „fără limită".
+    room = max(0, MAX_SENT_PER_AGENT - len(sent))
+    waiting = _open_requests(
+        connection, "agent_id = ? AND first_sent_at IS NULL", (agent_id,), limit=room
+    )
+    connection.executemany(
+        "UPDATE disclosure_requests SET first_sent_at = ? WHERE request_id = ?",
+        [(_stamp(now), request.request_id) for request in waiting],
+    )
+    return sent + waiting
+
+
+def request_answered_by(
+    connection: sqlite3.Connection, request_id: str, agent_id: str, now: datetime
+) -> Request:
+    """
+    Cererea la care agentul are voie să răspundă acum.
+
+    Ridică AlreadyAnswered dacă a răspuns deja și RequestGone în rest. O cerere a
+    altui agent arată din afară ca una expirată: diferența i-ar spune unui agent ce
+    cereri au ceilalți. În jurnal se vede.
+    """
+    row = connection.execute(
+        f"""
+        SELECT {_COLUMNS}, first_sent_at, outcome
+        FROM disclosure_requests
+        WHERE request_id = ? AND agent_id = ? AND first_sent_at IS NOT NULL
+        """,
+        (request_id, agent_id),
+    ).fetchone()
+
+    if row is None:
+        # `%r`, fiindcă amândouă vin de la agent: un sfârșit de linie în ele ar
+        # fabrica o linie de jurnal.
+        logger.warning(
+            "Agent %r answered disclosure request %r, which was never sent to it.",
+            agent_id,
+            request_id,
+        )
+        raise RequestGone(request_id)
+
+    *columns, first_sent_at, outcome = row
+    if outcome in _ANSWERED:
+        raise AlreadyAnswered(request_id)
+    if outcome is not None or first_sent_at <= _oldest_valid(now):
+        raise RequestGone(request_id)
+
+    return _request(columns)
+
+
+def close_request(
+    connection: sqlite3.Connection,
+    request_id: str,
+    outcome: str,
+    run_id: str,
+    now: datetime,
+    answer_bytes: Optional[int] = None,
+) -> None:
+    """
+    Încheie o cerere deschisă. `answer_bytes` e corpul răspunsului, dacă a venit unul.
+
+    `run_id` e rularea curentă, ca la evenimente: octeții unui răspuns aparțin
+    rulării în care au sosit.
+    """
+    if outcome not in _OUTCOMES:
+        raise ValueError(f"{outcome!r} is not a disclosure outcome")
+
+    cursor = connection.execute(
+        """
+        UPDATE disclosure_requests
+        SET closed_at = ?, outcome = ?, closed_run_id = ?, answer_bytes = ?
+        WHERE request_id = ? AND closed_at IS NULL
+        """,
+        (_stamp(now), outcome, run_id, answer_bytes or None, request_id),
+    )
+    if cursor.rowcount != 1:
+        raise EventStoreError(f"Disclosure request {request_id!r} is not open")
+
+
+def expire_requests(
+    connection: sqlite3.Connection, run_id: str, now: datetime
+) -> List[Request]:
+    """
+    Încheie cererile cu termenul trecut, ale tuturor agenților, și le întoarce.
+
+    Doar aici se consemnează o expirare, ca cine cheamă funcția să afle de fiecare
+    și să poată întreba alt agent.
+    """
+    expired = _open_requests(connection, "first_sent_at <= ?", (_oldest_valid(now),))
+    for request in expired:
+        close_request(connection, request.request_id, EXPIRED, run_id, now)
+    return expired
+
+
+_COLUMNS = (
+    "request_id, sha256, extension_class, tier, agent_id, client_event_id, confirmation"
+)
+
+
+def _open_requests(
+    connection: sqlite3.Connection, condition: str, values: tuple, limit: int = -1
+) -> List[Request]:
+    """Cererile deschise care îndeplinesc condiția, în ordinea deschiderii."""
+    rows = connection.execute(
+        f"""
+        SELECT {_COLUMNS} FROM disclosure_requests
+        WHERE closed_at IS NULL AND {condition}
+        ORDER BY rowid LIMIT ?
+        """,
+        (*values, limit),
+    )
+    return [_request(row) for row in rows]
+
+
+def _request(columns: Sequence) -> Request:
+    """Cererea dintr-un rând citit cu _COLUMNS."""
+    request_id, digest, extension_class, tier, agent_id, event_id, confirmation = columns
+    return Request(
+        request_id=request_id,
+        content=Content(digest.hex(), extension_class),
+        tier=tier,
+        agent_id=agent_id,
+        client_event_id=event_id,
+        confirmation=bool(confirmation),
+    )
+
+
+def _stamp(moment: datetime) -> str:
+    """UTC, mereu cu microsecunde: așa, ordinea textelor e ordinea în timp."""
+    if moment.tzinfo is None:
+        raise ValueError("The moment has no time zone")
+    return moment.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _oldest_valid(now: datetime) -> str:
+    """O cerere trimisă atunci sau mai devreme a expirat."""
+    return _stamp(now - EXPIRES_AFTER)
