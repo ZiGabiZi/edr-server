@@ -370,6 +370,43 @@ def count_open(
     return sent, total - sent
 
 
+def note_sent(
+    connection: sqlite3.Connection,
+    run_id: str,
+    agent_id: str,
+    requests: int,
+    byte_count: int,
+) -> None:
+    """Adună cererile dintr-un răspuns la heartbeat, și pe cele repetate."""
+    connection.execute(
+        """
+        INSERT INTO sent_requests (run_id, agent_id, requests, bytes)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (run_id, agent_id) DO UPDATE SET
+            requests = requests + excluded.requests,
+            bytes = bytes + excluded.bytes
+        """,
+        (run_id, agent_id, requests, byte_count),
+    )
+
+
+def sent_totals(
+    connection: sqlite3.Connection,
+    run_id: Optional[str] = None,
+    agent_id: Optional[str] = None,
+) -> Tuple[int, int]:
+    """Câte cereri au plecat într-o rulare, sau în toate, și câți octeți au avut."""
+    return connection.execute(
+        """
+        SELECT COALESCE(SUM(requests), 0), COALESCE(SUM(bytes), 0)
+        FROM sent_requests
+        WHERE (:run_id IS NULL OR run_id = :run_id)
+          AND (:agent_id IS NULL OR agent_id = :agent_id)
+        """,
+        {"run_id": run_id, "agent_id": agent_id},
+    ).fetchone()
+
+
 _COLUMNS = (
     "request_id, sha256, extension_class, tier, agent_id, client_event_id, confirmation"
 )

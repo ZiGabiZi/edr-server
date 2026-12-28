@@ -158,6 +158,9 @@ def disclosure_metrics(
             connection, scope.run_id, agent_id
         )
         open_requests = disclosure_requests.count_open(connection, agent_id)
+        sent_requests = disclosure_requests.sent_totals(
+            connection, scope.run_id, agent_id
+        )
 
     # Măsurătoarea pe canale, luată ÎNAINTE de calcul: numărătorul afirmației
     # centrale sunt evenimentele și dovezile, și doar ele. Controlul e prag
@@ -284,7 +287,9 @@ def disclosure_metrics(
         events, band_rows, event_store.escalated_hashes()
     )
 
-    metrics["requests"] = compute_request_metrics(closed_requests, *open_requests)
+    metrics["requests"] = compute_request_metrics(
+        closed_requests, *open_requests, *sent_requests
+    )
 
     # Retransmisiile care nu sunt retransmisii (METRICS.md §1.3). Se citesc din
     # depozit, pe rularea în care au sosit, deci supraviețuiesc repornirii.

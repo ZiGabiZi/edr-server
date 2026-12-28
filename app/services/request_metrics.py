@@ -7,6 +7,9 @@ primul e alegerea operatorului, al doilea un agent vechi, al treilea o pană.
 
 Octeții pe endpoint se publică lângă criteriul principal (METRICS.md §3.1): costul
 marginal al unui endpoint ar putea scădea doar fiindcă are mai puține fișiere ale lui.
+
+Cererile trimise au linia lor. Merg de la server la agent, deci sunt un cost al
+protocolului, nu divulgare (METRICS.md §1.2).
 """
 
 from typing import Any, Dict, Iterable
@@ -15,9 +18,13 @@ from app.services.disclosure_requests import ANSWERED, OUTCOMES, ClosedRequests
 
 
 def compute_request_metrics(
-    closed: Iterable[ClosedRequests], open_sent: int, open_waiting: int
+    closed: Iterable[ClosedRequests],
+    open_sent: int,
+    open_waiting: int,
+    times_sent: int,
+    sent_bytes: int,
 ) -> Dict[str, Any]:
-    """Tabelul cererilor încheiate și câte mai sunt deschise."""
+    """Tabelul cererilor încheiate, câte mai sunt deschise și cât a costat trimiterea."""
     by_outcome = dict.fromkeys(sorted(OUTCOMES), 0)
     by_agent: Dict[str, Dict[str, Any]] = {}
     without_size = 0
@@ -41,6 +48,7 @@ def compute_request_metrics(
         "by_agent": by_agent,
         "answers_without_size": without_size,
         "open_now": {"sent": open_sent, "waiting": open_waiting},
+        "sent_in_heartbeats": {"requests": times_sent, "bytes": sent_bytes},
         "note": (
             "Cererile de dovezi incheiate in rularea ceruta, pe rezultat. O cerere "
             "se numara in rularea in care s-a incheiat, nu in cea in care a fost "
@@ -50,6 +58,9 @@ def compute_request_metrics(
             "retransmisie sau un raspuns intarziat (409, 410) nu e. "
             "answers_without_size numara raspunsurile fara Content-Length, ai caror "
             "octeti lipsesc. open_now e starea de acum, nu a rularii: cat nu e zero, "
-            "cifrele rularii curente se mai pot schimba."
+            "cifrele rularii curente se mai pot schimba. sent_in_heartbeats e "
+            "traficul de la server la agent, in rularea in care a plecat: o cerere se "
+            "repeta la fiecare heartbeat pana la raspuns si se numara de fiecare "
+            "data. Nu intra in divulgare."
         ),
     }

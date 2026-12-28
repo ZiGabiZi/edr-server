@@ -345,6 +345,21 @@ _SCHEMA = (
     CREATE INDEX IF NOT EXISTS idx_disclosure_requests_closed
     ON disclosure_requests (sha256, extension_class) WHERE closed_at IS NOT NULL
     """,
+    # Cât au costat cererile puse în răspunsurile la heartbeat, pe rularea în care au
+    # plecat. Tabel separat, nu coloane pe cerere: una se repetă la fiecare heartbeat
+    # până la răspuns, iar între timp rularea se poate schimba.
+    """
+    CREATE TABLE IF NOT EXISTS sent_requests (
+        run_id   TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        requests INTEGER NOT NULL,
+        bytes    INTEGER NOT NULL,
+
+        PRIMARY KEY (run_id, agent_id),
+        CHECK (requests > 0),
+        CHECK (bytes > 0)
+    )
+    """,
     # Ultimul eveniment prin care fiecare agent a raportat un conținut. Regulile
     # sunt în content_state.py.
     #

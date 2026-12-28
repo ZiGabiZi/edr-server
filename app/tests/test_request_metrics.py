@@ -6,6 +6,7 @@ explicația: o politică a operatorului ar arăta la fel ca o pană.
 """
 
 import hashlib
+import json
 from datetime import datetime, timezone
 
 import app.services.disclosure_requests as ledger
@@ -18,7 +19,7 @@ from app.services.disclosure_requests import (
     Content,
 )
 from app.services.request_metrics import compute_request_metrics
-from app.tests.test_disclosure_delivery import _report, _requested, park
+from app.tests.test_disclosure_delivery import _report, _requested, _send_event, park
 
 
 __all__ = ["park"]
@@ -120,6 +121,99 @@ def test_a_request_counts_in_the_run_that_closed_it(park):
     assert closed(all_runs=True) == {"content_gone", "content_changed"}
 
 
+def _added_by_requests(client, agent_id="agent-1"):
+    """
+    Un heartbeat: câte cereri a adus și cu cât au lungit ele corpul de pe fir.
+
+    Mărimea se ia din răspunsul primit, nu din funcția care o calculează în server.
+    """
+    response = client.post(
+        f"/api/agents/{agent_id}/heartbeat",
+        json={"agent_id": agent_id, "agent_instance_id": "pornirea-1"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    def size(content):
+        text = json.dumps(content, ensure_ascii=False, separators=(",", ":"))
+        return len(text.encode("utf-8"))
+
+    assert size(body) == len(response.content)
+    added = size(body) - size(body | {"disclosure_requests": []})
+    return len(body["disclosure_requests"]), added
+
+
+def test_the_sent_requests_are_counted_as_they_were_on_the_wire(park):
+    """Și cele repetate: pleacă din nou la fiecare heartbeat, până la răspuns."""
+    # Identificatorul vine de la agent, deci poate avea și altceva decât ASCII.
+    _send_event(park, 'ev-ș"1', "a")
+    first = _added_by_requests(park)
+    _report(park, "b")
+    second = _added_by_requests(park)
+    _report(park, "c", "agent-2")
+    of_other = _added_by_requests(park, "agent-2")
+
+    assert (first[0], second[0], of_other[0]) == (1, 2, 1)
+
+    def sent(**params):
+        totals = _requests(park, **params)["sent_in_heartbeats"]
+        return totals["requests"], totals["bytes"]
+
+    assert sent(agent_id="agent-1") == (3, first[1] + second[1])
+    assert sent(agent_id="agent-2") == of_other
+    assert sent() == (4, first[1] + second[1] + of_other[1])
+
+
+def test_a_heartbeat_without_requests_costs_nothing(park, caplog):
+    assert _added_by_requests(park) == (0, 0)
+
+    # O eroare aici s-ar repeta la fiecare 10 secunde, pentru fiecare agent.
+    assert "disclosure requests" not in caplog.text
+    assert _requests(park)["sent_in_heartbeats"] == {"requests": 0, "bytes": 0}
+
+
+def test_a_sent_request_counts_in_the_run_it_left_in(park):
+    """Aceeași cerere, repetată după ce s-a deschis altă rulare."""
+    assert park.post("/api/runs/proba").status_code == 200
+    _report(park)
+    _, size = _added_by_requests(park)
+    _added_by_requests(park)
+    assert park.post("/api/runs/depanare").status_code == 200
+    _added_by_requests(park)
+
+    def sent(**params):
+        return _requests(park, **params)["sent_in_heartbeats"]
+
+    assert sent(run_id="proba") == {"requests": 2, "bytes": 2 * size}
+    assert sent() == {"requests": 1, "bytes": size}
+    assert sent(all_runs=True) == {"requests": 3, "bytes": 3 * size}
+
+
+def test_the_sent_requests_are_not_disclosure(park):
+    """Merg spre agent, deci nu schimbă cifra divulgării."""
+    _report(park)
+    before = park.get("/api/metrics/disclosure").json()["progressive"]
+    assert _added_by_requests(park)[1] > 0
+
+    assert park.get("/api/metrics/disclosure").json()["progressive"] == before
+
+
+def test_requests_that_cannot_be_counted_do_not_leave(park, monkeypatch):
+    """Termenul lor nu pornește, deci pleacă întregi la heartbeat-ul următor."""
+    _report(park)
+
+    def broken(*_):
+        raise event_store.EventStoreError("baza e blocată")
+
+    with monkeypatch.context() as broken_store:
+        broken_store.setattr(ledger, "note_sent", broken)
+        assert _added_by_requests(park) == (0, 0)
+
+    assert _requests(park)["open_now"] == {"sent": 0, "waiting": 1}
+    assert _added_by_requests(park)[0] == 1
+    assert _requests(park)["sent_in_heartbeats"]["requests"] == 1
+
+
 def test_the_bytes_of_each_tier_stay_apart():
     """Un rezultat scris de o versiune mai nouă se numără, nu dispare."""
     requests = compute_request_metrics(
@@ -132,6 +226,8 @@ def test_the_bytes_of_each_tier_stay_apart():
         ],
         open_sent=4,
         open_waiting=6,
+        times_sent=20,
+        sent_bytes=5_000,
     )
 
     assert requests["by_agent"] == {
@@ -146,3 +242,4 @@ def test_the_bytes_of_each_tier_stay_apart():
     assert requests["by_outcome"]["nou"] == 5
     assert requests["closed"] == 12
     assert requests["open_now"] == {"sent": 4, "waiting": 6}
+    assert requests["sent_in_heartbeats"] == {"requests": 20, "bytes": 5_000}

@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import List, Optional
 
+from pydantic import TypeAdapter
+
 import app.services.disclosure_requests as ledger
 from app.schemas.disclosure import DisclosureRequest
 from app.services import content_state, event_store, measurement_run
@@ -24,6 +26,8 @@ logger = logging.getLogger(__name__)
 NO_ACTION = "none"
 # Agentul trimite un heartbeat imediat, fără să aștepte intervalul.
 REQUEST_PENDING = "request_pending"
+
+_REQUEST_LIST = TypeAdapter(List[DisclosureRequest])
 
 
 def review_open_requests() -> None:
@@ -46,11 +50,16 @@ def review_open_requests() -> None:
 
 
 def requests_for_agent(agent_id: str) -> List[DisclosureRequest]:
-    """Cererile agentului, de pus în răspuns. Celor noi le pornește acum termenul."""
+    """
+    Cererile agentului, de pus în răspuns. Celor noi le pornește acum termenul.
+
+    Costul lor se scrie în aceeași tranzacție: ori pleacă și se numără, ori niciuna.
+    """
     now = datetime.now(timezone.utc)
     try:
+        run_id = measurement_run.current_run_id()
         with event_store.transaction() as connection:
-            return [
+            requests = [
                 DisclosureRequest(
                     request_id=request.request_id,
                     tier=request.tier,
@@ -60,9 +69,19 @@ def requests_for_agent(agent_id: str) -> List[DisclosureRequest]:
                 )
                 for request in ledger.requests_to_send(connection, agent_id, now)
             ]
+            if requests:
+                ledger.note_sent(
+                    connection, run_id, agent_id, len(requests), _added_bytes(requests)
+                )
+        return requests
     except Exception:
         logger.exception("Could not list the disclosure requests of agent %r", agent_id)
         return []
+
+
+def _added_bytes(requests: List[DisclosureRequest]) -> int:
+    """Cu cât cresc cererile răspunsul. Parantezele listei sunt acolo și fără ele."""
+    return len(_REQUEST_LIST.dump_json(requests)) - len("[]")
 
 
 def next_action_after_event(agent_id: str, client_event_id: Optional[str]) -> str:
