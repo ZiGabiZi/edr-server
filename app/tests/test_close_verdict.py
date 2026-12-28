@@ -12,6 +12,7 @@ import pytest
 import app.services.content_state as content_state
 import app.services.event_store as event_store
 import app.services.reputation_disposition as disposition
+from app.analysis.extension_class import extension_class
 from app.services.disclosure_requests import Content
 from app.services.uncertainty_band import DECISIONS
 from app.tests.test_confirmation import (
@@ -109,6 +110,34 @@ def test_another_extractor_does_not_extend_the_verdict(park):    # noqa: F811
     assert _closed_for(park) == {"agent-1": first.request_id}
 
 
+@pytest.mark.parametrize(
+    "vector", [MALICIOUS, HARMLESS], ids=["malițios", "nedecis"]
+)
+def test_two_agents_with_another_extractor_decide_together(park, vector):    # noqa: F811
+    """Sursa rămâne cererea din tabelul verdictelor, nu dovada care l-a confirmat."""
+    first = _evidence_for(park, FILE, MALICIOUS)
+    for agent_id in ("agent-2", "agent-3"):
+        park.reported(agent_id)
+        _answers(park, _confirmation(park, agent_id), vector, OTHER_VERSION)
+
+    expected = dict.fromkeys(AGENTS, first.request_id) if vector == MALICIOUS else {}
+    assert _closed_for(park) == expected
+
+
+def test_the_source_is_the_latest_verdict(park):    # noqa: F811
+    """Un motor nou adaugă alt rând, lângă cel vechi."""
+    request = _evidence_for(park, FILE, MALICIOUS)
+    with event_store.transaction() as connection:
+        for engine, source, day in (("0", "veche", "2020"), ("99", "nouă", "2099")):
+            connection.execute(
+                "INSERT INTO verdicts SELECT sha256, extension_class, ?, ruleset, tier,"
+                " verdict, score, indicators, ?, ? FROM verdicts WHERE request_id = ?",
+                (engine, source, f"{day}-01-01T00:00:00+00:00", request.request_id),
+            )
+
+    assert _closed_for(park) == {"agent-1": "nouă"}
+
+
 def test_a_contradicted_verdict_closes_for_nobody(park):    # noqa: F811
     """Nici pentru agentul care a dat prima dovadă: poate că el greșește."""
     _evidence_for(park, FILE, MALICIOUS)
@@ -134,6 +163,17 @@ def test_a_script_is_closed_only_under_its_own_extension(park):    # noqa: F811
 
     assert _closed_for(park, SCRIPT) == {"agent-1": request.request_id}
     assert _closed_for(park, TEXT) == {}
+
+
+def test_each_extension_keeps_its_own_source(park):    # noqa: F811
+    """Un script se măsoară din nou sub fiecare extensie, deci are două dovezi."""
+    script = _vector(Family.SCRIPT, download_tokens=1, dynamic_exec_tokens=1)
+    batch = Content(FILE.sha256, extension_class("bat"))
+    first = _evidence_for(park, SCRIPT, script)
+    second = _evidence_for(park, batch, script)
+
+    assert _closed_for(park, SCRIPT) == {"agent-1": first.request_id}
+    assert _closed_for(park, batch) == {"agent-1": second.request_id}
 
 
 def test_the_verdict_says_nothing_about_other_files(park):    # noqa: F811

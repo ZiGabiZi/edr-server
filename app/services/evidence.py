@@ -13,7 +13,7 @@ poate da alt vector pentru același fișier, fără ca vreun agent să mintă.
 import logging
 import sqlite3
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from app.services.disclosure_requests import Content, Request
 from app.services.verdicts import vector_for_class
@@ -82,13 +82,20 @@ def is_contradicted(known: Sequence[KnownEvidence]) -> bool:
     return len({evidence.extractor_version for evidence in different}) < len(different)
 
 
-def is_confirmed(known: Sequence[KnownEvidence]) -> bool:
-    """Alt agent a trimis aceeași dovadă ca primul."""
-    first = known[0]
-    return any(
-        item.agent_id != first.agent_id and item.evidence == first.evidence
-        for item in known
-    )
+def deciding_evidence(known: Sequence[KnownEvidence]) -> Tuple[KnownEvidence, bool]:
+    """
+    Dovada după care se judecă fișierul și dacă o susțin doi agenți.
+
+    Prima trimisă la fel de doi agenți; dacă nu e niciuna, prima sosită. Cât parcul
+    are două versiuni de extractor, cea confirmată poate să nu fie prima sosită.
+    """
+    for item in known:
+        if any(
+            other.agent_id != item.agent_id and other.evidence == item.evidence
+            for other in known
+        ):
+            return item, True
+    return known[0], False
 
 
 def store_evidence(

@@ -91,3 +91,15 @@ def record_verdict(
         ),
     )
     return cursor.rowcount == 1
+
+
+def verdict_source(connection: sqlite3.Connection, content: Content) -> Optional[str]:
+    """Cererea a cărei dovadă a dat ultimul verdict al fișierului, dacă are unul."""
+    row = connection.execute(
+        """
+        SELECT request_id FROM verdicts WHERE sha256 = ? AND extension_class = ?
+        ORDER BY decided_at DESC LIMIT 1
+        """,
+        (bytes.fromhex(content.sha256), content.extension_class),
+    ).fetchone()
+    return row[0] if row is not None else None

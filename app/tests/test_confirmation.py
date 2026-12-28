@@ -29,12 +29,18 @@ from app.tests.test_evidence_reuse import (
     _vector,
     _verdicts,
 )
-from pdp.schema import PE_SECTION_WX, Family
+from pdp.schema import FLAG_EXTENSION_MISMATCH, PE_SECTION_WX, Family
 
 
 INJECTION = 7
 MALICIOUS = _vector(
     Family.PE, section_flags=PE_SECTION_WX, import_flags=INJECTION
+)
+MALICIOUS_AS_TEXT = _vector(
+    Family.PE,
+    FLAG_EXTENSION_MISMATCH,
+    section_flags=PE_SECTION_WX,
+    import_flags=INJECTION,
 )
 OTHER_MALICIOUS = _vector(
     Family.PE, section_flags=PE_SECTION_WX, import_flags=INJECTION, import_count=1
@@ -256,6 +262,94 @@ def test_an_agent_with_another_extractor_is_asked_once(park):    # noqa: F811
     park.reported("agent-2")
 
     assert park.asked() is None
+
+
+# ── Un parc cu două versiuni de extractor ────────────────────────────────────
+
+
+def _next_two_answer(park, vector):    # noqa: F811
+    """Agenții 2 și 3 trimit aceeași dovadă, cu alt extractor decât primul."""
+    for agent_id in ("agent-2", "agent-3"):
+        park.reported(agent_id)
+        _answers(park, _confirmation(park, agent_id), vector, OTHER_VERSION)
+
+
+@pytest.mark.parametrize(
+    "vector", [MALICIOUS, OTHER_MALICIOUS], ids=["același vector", "alt vector"]
+)
+def test_two_later_agents_confirm_the_verdict(park, vector):    # noqa: F811
+    first = _evidence_for(park, FILE, MALICIOUS)
+    stored = _verdicts()
+
+    _next_two_answer(park, vector)
+
+    assert _compared() == {"not_comparable": 1, "confirmed": 1}
+    park.reported("agent-4")
+    assert park.asked() is None
+    assert park.state() == CLOSED
+    assert _verdicts() == stored
+    assert [source for *_, source in stored] == [first.request_id]
+
+
+def test_two_agents_that_agree_outweigh_the_first(park, caplog):    # noqa: F811
+    """Altfel, un agent cu o versiune inventată ar ține singur verdictul în viață."""
+    _evidence_for(park, FILE, MALICIOUS)
+    park.reported("agent-1", TEXT)
+    assert park.state(TEXT) == CLOSED
+    park.reported("agent-2")
+    _answers(park, _confirmation(park, "agent-2"), HARMLESS, OTHER_VERSION)
+    assert park.state() == park.state(TEXT) == CLOSED
+    park.reported("agent-3")
+    request = _confirmation(park, "agent-3")
+    caplog.clear()
+
+    _answers(park, request, HARMLESS, OTHER_VERSION)
+
+    assert park.state() == park.state(TEXT) == UNDECIDED_BY_POLICY
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 2
+    for message, content in zip(warnings, (FILE, TEXT)):
+        for detail in ("withdrawn", "agent-2", FILE.sha256, content.extension_class):
+            assert detail in message
+
+    caplog.clear()
+    for agent_id in ("agent-1", "agent-2", "agent-3", "agent-4"):
+        park.reported(agent_id)
+    assert park.asked() is None
+    assert park.state() == UNDECIDED_BY_POLICY
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def test_two_agents_may_prove_what_the_first_did_not(park):    # noqa: F811
+    contents = {"agent-1": TEXT, "agent-2": FILE, "agent-3": UNKNOWN_NAME}
+    for agent_id, content in contents.items():
+        park.reported(agent_id, content)
+    (first,), (second,), (third,) = [park.heartbeat(agent_id) for agent_id in contents]
+
+    _answers(park, first, HARMLESS)
+    _answers(park, second, MALICIOUS, OTHER_VERSION)
+    assert park.state() == UNDECIDED_BY_POLICY
+    _answers(park, third, MALICIOUS, OTHER_VERSION)
+
+    assert {park.state(content) for content in contents.values()} == {CLOSED}
+    assert {source for *_, source in _verdicts()} == {second.request_id}
+
+
+def test_one_agent_with_a_new_extractor_is_still_one_agent(park):    # noqa: F811
+    """Aceeași mașină trimite dovada de două ori, sub două extensii."""
+    park.reported("agent-1", TEXT)
+    park.reported("agent-2", UNKNOWN_NAME)
+    park.reported("agent-2", FILE)
+    (first,) = park.heartbeat("agent-1")
+    second, third = park.heartbeat("agent-2")
+
+    _answers(park, first, MALICIOUS_AS_TEXT)
+    for request in (second, third):
+        _answers(park, request, MALICIOUS, OTHER_VERSION)
+
+    assert _compared() == {"not_comparable": 2}
+    event_id = park.reported("agent-3")
+    assert park.asked() == ("agent-3", event_id)
 
 
 # ── Aceiași octeți cu altă extensie ──────────────────────────────────────────

@@ -36,12 +36,12 @@ from app.analysis import Decision
 from app.services.disclosure_requests import Content, Request, stamp
 from app.services.evidence import (
     Evidence,
-    is_confirmed,
+    deciding_evidence,
     is_contradicted,
     known_evidence,
     store_evidence,
 )
-from app.services.verdicts import judge_vector, record_verdict
+from app.services.verdicts import judge_vector, record_verdict, verdict_source
 
 
 logger = logging.getLogger(__name__)
@@ -107,10 +107,10 @@ def closing_request(
     known = known_evidence(connection, content)
     if not known:
         return None
-    first = known[0]
-    if agent_id != first.agent_id and not is_confirmed(known):
+    deciding, confirmed = deciding_evidence(known)
+    if agent_id != deciding.agent_id and not confirmed:
         return None
-    return first.request_id
+    return verdict_source(connection, content)
 
 
 def request_evidence(
@@ -249,18 +249,26 @@ def _settle(
     if not known:
         return False
 
-    first = known[0]
-    judgement = judge_vector(first.evidence.vector)
+    deciding, confirmed = deciding_evidence(known)
+    judgement = judge_vector(deciding.evidence.vector)
     # Două dovezi care se contrazic le desparte doar fișierul întreg, adică o treaptă
     # peste plafonul serverului.
-    if is_contradicted(known) or (
-        judgement.decision is Decision.UNDECIDED_UNDER_POLICY
-    ):
+    contradicted = is_contradicted(known)
+    if contradicted or judgement.decision is Decision.UNDECIDED_UNDER_POLICY:
+        # Contradicția a fost scrisă deja în jurnal, cu agenții ei.
+        if not contradicted and state_of(connection, content) == CLOSED:
+            logger.warning(
+                "The verdict on content %s (%s) is withdrawn: the evidence of agent "
+                "%r, which decides now, does not reach one.",
+                content.sha256,
+                content.extension_class,
+                deciding.agent_id,
+            )
         _set_state(connection, content, UNDECIDED_BY_POLICY, now)
         return True
 
     is_new = record_verdict(
-        connection, content, first.tier, first.request_id, judgement, now
+        connection, content, deciding.tier, deciding.request_id, judgement, now
     )
     _set_state(connection, content, CLOSED, now)
     if is_new and judgement.decision is Decision.MALICIOUS:
@@ -269,12 +277,12 @@ def _settle(
             "score %d, indicators %s.",
             content.sha256,
             content.extension_class,
-            first.agent_id,
+            deciding.agent_id,
             judgement.interval.score,
             ", ".join(judgement.lit),
         )
 
-    if not is_confirmed(known):
+    if not confirmed:
         report = _next_report(connection, content, is_offline, now)
         if report is not None:
             # Dacă o confirmare e deja în lucru, baza n-o lasă pe a doua.
