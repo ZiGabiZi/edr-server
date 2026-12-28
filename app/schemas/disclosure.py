@@ -5,9 +5,9 @@ Regulile sunt în contracts/PROTOCOL.md §6, iar numele câmpurilor în
 contracts/wire-contract.json. Aici e doar forma.
 """
 
-from typing import Optional
+from typing import Any, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from app.schemas.wire import WireModel
 
@@ -43,6 +43,29 @@ class DisclosureAnswer(WireModel):
     outcome: str
     vector: Optional[str] = None
     extractor_version: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _leave_wrong_values_to_the_service(cls, data: Any) -> Any:
+        """Un câmp care nu e text devine "", pe care serviciul îl respinge mereu."""
+        if not isinstance(data, dict):
+            return data
+
+        answer = data | {"outcome": _text_or_empty(data.get("outcome"))}
+        for name in ("vector", "extractor_version"):
+            if data.get(name) is not None:
+                answer[name] = _text_or_empty(data[name])
+        return answer
+
+
+def _text_or_empty(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return ""
+    return value
 
 
 class DisclosureAnswerResponse(BaseModel):

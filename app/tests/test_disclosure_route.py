@@ -215,13 +215,27 @@ def test_a_new_report_does_not_ask_for_evidence_already_received(park, request_i
         {"extractor_version": VERSION.upper()},
         {"extractor_version": VERSION + "0"},
         {"extractor_version": f"{VECTOR[0] + 1}{VERSION[1:]}"},
+        # Fără outcome.
+        {"outcome": None},
+        # Alt tip decât text.
+        {"outcome": 7},
+        {"outcome": ["ok"]},
+        {"vector": 7},
+        {"extractor_version": ["1"]},
+        {"extractor_version": False},
+        {"outcome": "content_gone", "vector": 7},
+        {"outcome": "content_gone", "extractor_version": {}},
+        # Un surogat nepereche: JSON îl permite, UTF-8 nu.
+        {"outcome": "ok\ud800"},
+        {"vector": "\ud800"},
+        {"extractor_version": VERSION + "\ud800"},
     ],
-    ids=lambda answer: str(answer)[:40],
+    ids=lambda answer: ascii(answer)[:40],
 )
 def test_a_wrong_answer_closes_the_request_and_the_next_agent_is_asked(
     park, request_id, answer, caplog
 ):
-    response = park.post("/api/disclosures", json=_answer(request_id, **answer))
+    response = _post_raw(park, json.dumps(_answer(request_id, **answer)))
 
     assert response.status_code == 422, response.text
     assert len(response.text) < 300
@@ -233,35 +247,46 @@ def test_a_wrong_answer_closes_the_request_and_the_next_agent_is_asked(
     ]
 
 
+@pytest.mark.parametrize("field", ["outcome", "vector", "extractor_version"])
+def test_a_null_counts_as_a_missing_field(park, request_id, field):
+    response = _post_raw(park, json.dumps(_answer(request_id) | {field: None}))
+
+    assert response.status_code == 422, response.text
+    assert _closed() == [("agent-1", INVALID_ANSWER)]
+    assert _asked() == ["agent-2"]
+
+
+def test_a_failure_may_carry_null_instead_of_the_evidence(park, request_id):
+    nothing = {"vector": None, "extractor_version": None}
+    body = json.dumps(_answer(request_id, "content_gone") | nothing)
+
+    assert _post_raw(park, body).status_code == 200
+    assert _closed() == [("agent-1", "content_gone")]
+
+
 @pytest.mark.parametrize(
     "changes",
     [
         {"request_id": None},
         {"request_id": 7},
-        {"outcome": None},
-        {"vector": 7},
-        {"extractor_version": ["1"]},
+        {"request_id": "\ud800"},
+        {"agent_id": None},
+        {"agent_id": 7},
     ],
+    ids=ascii,
 )
-def test_a_body_the_schema_refuses_leaves_the_request_open(park, request_id, changes):
+def test_without_a_readable_request_nothing_is_closed(park, request_id, changes):
     """Serverul nu știe ce cerere să închidă; ea expiră."""
-    response = park.post(
-        "/api/disclosures", json=_answer(request_id) | changes
-    )
+    response = _post_raw(park, json.dumps(_answer(request_id) | changes))
 
     assert response.status_code == 422, response.text
+    assert _closed() == []
     assert _asked() == ["agent-1"]
 
 
-@pytest.mark.parametrize("field", ["request_id", "outcome", "vector"])
-def test_an_unpaired_surrogate_is_refused(park, request_id, field):
-    """Trimis brut: clientul de test nu l-ar putea scrie în UTF-8."""
-    answer = _answer(request_id)
-    answer[field] += "\ud800"
-    response = _post_raw(park, json.dumps(answer))
-
-    assert response.status_code == 422, response.text
-    assert "surogat" in response.text
+@pytest.mark.parametrize("body", ["", "[]", "null", "7", "{", '"ok"'])
+def test_a_body_that_is_not_an_object_is_refused(park, request_id, body):
+    assert _post_raw(park, body).status_code == 422
     assert _asked() == ["agent-1"]
 
 
