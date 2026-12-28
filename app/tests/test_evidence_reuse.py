@@ -37,6 +37,7 @@ from pdp.schema import (
 
 
 TEXT = Content(FILE.sha256, extension_class("txt"))
+ARCHIVE = Content(FILE.sha256, extension_class("zip"))
 UNKNOWN_NAME = Content(FILE.sha256, extension_class("crdownload"))
 SCRIPT = Content(FILE.sha256, "ps1")
 CLASSES = (
@@ -326,6 +327,63 @@ def test_a_file_the_band_never_sent_to_analysis_is_not_judged(park):    # noqa: 
 
     assert park.state(TEXT) is None
     assert _verdicts() == []
+
+
+def _closed_at_band(park, content):    # noqa: F811
+    """O raportare pe care banda nu o trimite la analiză; starea de după ea."""
+    park.seen("agent-1", content)
+    park._run(content_state.close_from_known_evidence, content, park.now)
+    return park.state(content)
+
+
+def test_a_file_the_band_did_not_send_is_judged_from_known_evidence(park):    # noqa: F811
+    request = _evidence_for(park, FILE)
+
+    assert _closed_at_band(park, TEXT) == CLOSED
+
+    ((klass, verdict, *_, source),) = _verdicts()
+    assert (klass, verdict) == (TEXT.extension_class, "malițios")
+    assert source == request.request_id
+    assert park.asked(TEXT) is None
+
+
+def test_without_a_verdict_it_stays_without_a_state(park):    # noqa: F811
+    """Altfel ar trece drept nedecis un fișier a cărui analiză n-a cerut-o nimeni."""
+    assert _closed_at_band(park, TEXT) is None
+
+    _evidence_for(park, TEXT, PACKED_AS_TEXT)
+    assert _closed_at_band(park, FILE) is None
+
+    assert [klass for klass, *_ in _verdicts()] == [TEXT.extension_class]
+
+
+def test_contradicted_evidence_judges_no_other_extension(park):    # noqa: F811
+    _evidence_for(park, TEXT, PACKED_AS_TEXT)
+    park.reported("agent-2", TEXT)
+    (request,) = park.heartbeat("agent-2")
+    _answers(park, request, _vector(Family.PE, FLAG_EXTENSION_MISMATCH))
+    assert park.state(TEXT) == UNDECIDED_BY_POLICY
+
+    assert _closed_at_band(park, ARCHIVE) is None
+    assert [klass for klass, *_ in _verdicts()] == [TEXT.extension_class]
+
+
+def test_a_script_does_not_lend_its_verdict(park):    # noqa: F811
+    """La scripturi, extensia schimbă ce se măsoară."""
+    script = _vector(Family.SCRIPT, download_tokens=1, dynamic_exec_tokens=1)
+    _evidence_for(park, SCRIPT, script)
+    assert park.state(SCRIPT) == CLOSED
+
+    assert _closed_at_band(park, TEXT) is None
+
+
+def test_a_request_already_sent_for_it_goes_on(park):    # noqa: F811
+    park.reported("agent-2", TEXT)
+    (sent,) = park.heartbeat("agent-2")
+    _evidence_for(park, FILE)
+
+    assert _closed_at_band(park, TEXT) == REQUESTED
+    assert park.asked(TEXT) == ("agent-2", sent.client_event_id)
 
 
 def test_evidence_does_not_grow_old(park):    # noqa: F811

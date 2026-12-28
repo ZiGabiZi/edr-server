@@ -372,3 +372,92 @@ def test_the_source_of_the_verdict_is_kept(server):
         ).fetchall()
 
     assert rows == [("malițios", "agent-1")]
+
+
+# ── Același fișier, cu altă extensie, pe care banda nu îl trimite la analiză ───
+
+
+NOT_ANALYSED = [
+    (disposition.KNOWN_SOFTWARE, "close_known"),
+    (disposition.KNOWN_MALICIOUS, "close_threat"),
+    (disposition.BOTH_AXES, "close_threat"),
+    (disposition.REPUTATION_UNAVAILABLE, "hold"),
+]
+
+
+def _answers_now(monkeypatch, answer):
+    """De acum, depozitul de reputație dă același răspuns pentru orice fișier."""
+    monkeypatch.setattr(
+        disposition, "for_event", lambda sha256, run_id: {"disposition": answer}
+    )
+
+
+def _renamed(client, agent_id, extension="txt"):
+    """Agentul raportează fișierul „a” cu altă extensie."""
+    response = client.post(
+        "/api/events",
+        json={
+            "agent_id": agent_id,
+            "event_type": "file_created",
+            "client_event_id": str(uuid4()),
+            "file_path": f"C:\\EDR_Test\\a.{extension}",
+            "sha256": _sha("a"),
+            "hash_status": "ok",
+            "file_size": 2048,
+        },
+    )
+    assert response.status_code == 200, response.text
+
+
+def _open_requests():
+    with event_store.transaction() as connection:
+        return connection.execute(
+            "SELECT extension_class, agent_id FROM disclosure_requests"
+            " WHERE closed_at IS NULL"
+        ).fetchall()
+
+
+@pytest.mark.parametrize(("answer", "decision"), NOT_ANALYSED)
+def test_a_renamed_file_is_closed_whatever_the_band_decides(
+    server, monkeypatch, answer, decision
+):
+    _confirmed(server)
+    before = _band(server)["stored_decisions"]["t0-min-1"]
+    _answers_now(monkeypatch, answer)
+
+    _renamed(server, "agent-3")
+
+    assert _closed(server) == {decision: 1}
+    assert _band(server)["stored_decisions"]["t0-min-1"] == before | {
+        decision: before.get(decision, 0) + 1
+    }
+    assert _open_requests() == []
+
+
+@pytest.mark.parametrize(("answer", "decision"), NOT_ANALYSED)
+def test_a_renamed_file_is_first_closed_only_for_the_agent_behind_the_verdict(
+    server, monkeypatch, answer, decision
+):
+    """Nici confirmarea nu se cere: banda n-a trimis fișierul la analiză."""
+    _judged(server)
+    _answers_now(monkeypatch, answer)
+
+    _renamed(server, "agent-3")
+    assert _closed(server) == {}
+
+    _renamed(server, "agent-1")
+    assert _closed(server) == {decision: 1}
+    assert _open_requests() == []
+
+
+def test_the_confirmation_is_asked_once_the_band_sends_the_file_to_analysis(
+    server, monkeypatch
+):
+    _judged(server)
+    _answers_now(monkeypatch, disposition.REPUTATION_UNAVAILABLE)
+    _renamed(server, "agent-1")
+    _answers_now(monkeypatch, disposition.UNKNOWN)
+
+    _renamed(server, "agent-3")
+
+    assert _open_requests() == [(TEXT.extension_class, "agent-3")]

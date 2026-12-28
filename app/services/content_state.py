@@ -32,10 +32,11 @@ from datetime import datetime
 from typing import Callable, List, Optional, Tuple
 
 import app.services.disclosure_requests as ledger
-from app.analysis import Decision
+from app.analysis import Decision, Judgement
 from app.services.disclosure_requests import Content, Request, stamp
 from app.services.evidence import (
     Evidence,
+    KnownEvidence,
     deciding_evidence,
     is_contradicted,
     known_evidence,
@@ -136,6 +137,31 @@ def request_evidence(
         return
 
     _ask_next(connection, content, is_offline, now)
+
+
+def close_from_known_evidence(
+    connection: sqlite3.Connection, content: Content, now: datetime
+) -> None:
+    """
+    Dă verdictul unui fișier pe care banda nu l-a trimis la analiză, dacă ajunge
+    dovada primită pentru aceiași octeți cu altă extensie.
+
+    Fără asta, redenumit, un fișier găsit malițios n-ar mai fi închis de verdict cât
+    depozitul de reputație nu răspunde (contracts/PROTOCOL.md §5.2).
+
+    Nu cere nimic. Dacă dovada nu dă un verdict, fișierul rămâne fără stare: nimeni
+    n-a cerut analiza lui.
+    """
+    if state_of(connection, content) is not None:
+        return
+
+    known = known_evidence(connection, content)
+    if not known or is_contradicted(known):
+        return
+    deciding, _ = deciding_evidence(known)
+    judgement = judge_vector(deciding.evidence.vector)
+    if judgement.decision is not Decision.UNDECIDED_UNDER_POLICY:
+        _close(connection, content, deciding, judgement, now)
 
 
 def record_evidence(
@@ -267,6 +293,23 @@ def _settle(
         _set_state(connection, content, UNDECIDED_BY_POLICY, now)
         return True
 
+    _close(connection, content, deciding, judgement, now)
+    if not confirmed:
+        report = _next_report(connection, content, is_offline, now)
+        if report is not None:
+            # Dacă o confirmare e deja în lucru, baza n-o lasă pe a doua.
+            ledger.open_request(connection, content, *report, now, confirmation=True)
+    return True
+
+
+def _close(
+    connection: sqlite3.Connection,
+    content: Content,
+    deciding: KnownEvidence,
+    judgement: Judgement,
+    now: datetime,
+) -> None:
+    """Scrie verdictul. Unul nou și malițios ajunge și în jurnal."""
     is_new = record_verdict(
         connection, content, deciding.tier, deciding.request_id, judgement, now
     )
@@ -281,13 +324,6 @@ def _settle(
             judgement.interval.score,
             ", ".join(judgement.lit),
         )
-
-    if not confirmed:
-        report = _next_report(connection, content, is_offline, now)
-        if report is not None:
-            # Dacă o confirmare e deja în lucru, baza n-o lasă pe a doua.
-            ledger.open_request(connection, content, *report, now, confirmation=True)
-    return True
 
 
 def _settle_other_classes(

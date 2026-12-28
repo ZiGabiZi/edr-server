@@ -190,13 +190,17 @@ def _follow_analysis(
     content = Content(
         event.sha256, extension_class(extension_from_path(event.file_path))
     )
+    now = datetime.now(timezone.utc)
     # Fără identificator, agentul n-ar găsi fișierul: evenimentul se păstrează, dar
     # nu poate fi cerut.
     if event.client_event_id:
-        _follow_report(connection, content, event.agent_id, event.client_event_id, band)
+        _follow_report(
+            connection, content, event.agent_id, event.client_event_id, band, now
+        )
 
-    # După cerere: verdictul poate fi dat chiar acum, din dovada primită pentru
-    # aceiași octeți cu altă extensie.
+    # Verdictul poate fi dat chiar acum, din dovada primită pentru aceiași octeți cu
+    # altă extensie, și la un fișier pe care banda nu l-a trimis la analiză.
+    content_state.close_from_known_evidence(connection, content, now)
     return content_state.closing_request(connection, content, event.agent_id)
 
 
@@ -206,8 +210,8 @@ def _follow_report(
     agent_id: str,
     client_event_id: str,
     band: Optional[dict],
+    now: datetime,
 ) -> None:
-    now = datetime.now(timezone.utc)
     content_state.record_report(connection, content, agent_id, client_event_id, now)
 
     if band is None:
