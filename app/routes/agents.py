@@ -12,6 +12,7 @@ from app.services.agent_service import (
     get_agents_monitoring,
     register_agent,
 )
+from app.services.disclosure_delivery import review_open_requests
 from app.services.event_service import (
     MONITORING_CHANGED_EVENT_TYPE,
     get_all_events,
@@ -45,6 +46,8 @@ def register_new_agent(
     authorization = authorize_registration(
         agent.agent_id, x_enrollment_secret, x_agent_key
     )
+
+    review_open_requests()
 
     try:
         stored_agent = register_agent(agent)

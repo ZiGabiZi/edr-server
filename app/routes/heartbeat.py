@@ -3,6 +3,7 @@ from app.schemas.heartbeat import HeartbeatRequest, HeartbeatDirective, Heartbea
 from app.schemas.event import EventCreateRequest
 from app.security import authenticated_agent_id, require_identity_match
 from app.services.agent_service import record_heartbeat, HEARTBEAT_INTERVAL_SECONDS
+from app.services.disclosure_delivery import requests_for_agent, review_open_requests
 from app.services.event_service import (
     MONITORING_CHANGED_EVENT_TYPE,
     create_event,
@@ -30,6 +31,8 @@ def receive_heartbeat(
     # server cu store volatil): depozitul de chei e persistat separat, tocmai
     # ca răspunsul 'unregistered' + directiva 'reregister' să rămână accesibil.
     require_identity_match(caller_agent_id, agent_id)
+
+    review_open_requests()
 
     result = record_heartbeat(
         agent_id, body.sequence, body.agent_instance_id, body.monitoring
@@ -115,4 +118,7 @@ def receive_heartbeat(
         failed_attempts=result.failed_attempts,
         silence_seconds=result.silence_seconds,
         continuity_lost=result.continuity_lost,
+        # Ultimul pas: cererile se notează aici ca trimise, iar un eșec de mai sus
+        # le-ar porni termenul fără ca agentul să le fi primit.
+        disclosure_requests=requests_for_agent(agent_id),
     )
