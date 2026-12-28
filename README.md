@@ -493,6 +493,10 @@ pe care o are (`PROTOCOL.md` §3.7). La scripturi și html o cere din nou.
 serverul cere aceeași dovadă și altei mașini care are fișierul (`PROTOCOL.md` §5.2).
 Dacă dovezile diferă, verdictul nu se mai folosește, iar fișierul rămâne nedecis.
 
+**Un verdict închide la T0 sosirile următoare ale fișierului** (`close_verdict`): până
+la confirmare, doar pe mașina care a dat dovada, apoi pe toate. Se scrie separat de
+decizia benzii, care nu se schimbă, și se numără în `band.closed_by_verdict`.
+
 Cifra publicată e **tabelul**, în secțiunea `band` (`METRICS.md` 3.7): celulele
 dispoziție × văzut înainte × prevalență la sosire, din care se citește orice
 politică fără altă rulare. Alături stau ambele politici pre-înregistrate
@@ -697,7 +701,7 @@ Partea de server a lucrării:
 
 **Treapta T1 și escaladarea reală.** Serverul cere vectorul T1 al unui fișier
 necunoscut în răspunsul la heartbeat, îl judecă și cere confirmarea altui agent.
-Lipsesc închiderea la T0 a unui fișier cu verdict și proba cap-coadă.
+Lipsește proba cap-coadă.
 `collect_file_path` din directiva de heartbeat e un câmp nefolosit.
 
 Oracolul e calculat: motorul din `app/analysis/` a rulat pe fișierul întreg,

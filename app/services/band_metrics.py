@@ -40,13 +40,18 @@ Golurile, ca la §2.1:
     vederea se scrie în tranzacția evenimentului (`event_store.insert_event`),
     deci nu rămâne fără el. Moștenire fără de la cine.
 
+De ce închiderile printr-un verdict stau alături, nu în tabel:
+    Banda nu știe de verdicte. `closed_by_verdict` numără, pe decizia benzii,
+    evenimentele care aveau deja unul, iar celulele și deciziile rămân cele ale
+    politicii declarate.
+
 Ce NU se poate citi de aici:
     Criteriile de infirmare 1 (fișiere ajunse la T2) și 5 (abținerea) au aici
     doar o margine superioară: ce escaladează la T0 e plafonul pentru ce ajunge
     la T2 și pentru ce se poate abține mai sus pe scară.
 """
 
-from typing import Any, Dict, Iterable, Mapping, Optional, Set, Tuple
+from typing import AbstractSet, Any, Dict, Iterable, Mapping, Optional, Set, Tuple
 
 from app.services import uncertainty_band
 from app.services.reputation_disposition import VALID_DISPOSITIONS
@@ -58,6 +63,9 @@ from app.services.reputation_disposition import VALID_DISPOSITIONS
 # §3.5, `hashed_events_without_disposition`: același fapt, același nume.
 NO_DISPOSITION = "without_disposition"
 
+# Cheia evenimentelor închise de un verdict pentru care banda n-a decis nimic.
+NO_BAND = "without_band"
+
 assert NO_DISPOSITION not in VALID_DISPOSITIONS
 
 
@@ -65,12 +73,14 @@ def compute_band_metrics(
     events: Iterable[Dict[str, Any]],
     band_rows: Mapping[int, Dict[str, Any]],
     escalated: Set[str],
+    closed_by_verdict: AbstractSet[int] = frozenset(),
 ) -> Dict[str, Any]:
     """
     Tabelul benzii peste evenimentele date. Pură: depozitul dă rândurile.
 
     `band_rows` e `event_id → {policy, decision, prior_sighting}`, iar
     `escalated` conținuturile (hex) cu cel puțin un `escalate` în toată baza.
+    `closed_by_verdict` sunt evenimentele cu un verdict valabil la sosire.
     """
     declared = uncertainty_band.POLICY
     events_with_hash = 0
@@ -79,6 +89,7 @@ def compute_band_metrics(
     stored: Dict[str, Dict[str, int]] = {}
     stored_mismatches = 0
     inherited_without_escalation = 0
+    closed = dict.fromkeys(uncertainty_band.DECISIONS, 0)
 
     for event in events:
         digest = event.get("sha256")
@@ -91,6 +102,10 @@ def compute_band_metrics(
         disposition = NO_DISPOSITION if raw is None else str(raw)
         event_id = event.get("event_id")
         row = band_rows.get(event_id) if event_id is not None else None
+
+        if event_id in closed_by_verdict:
+            decision = row["decision"] if row is not None else NO_BAND
+            closed[decision] = closed.get(decision, 0) + 1
 
         if row is None:
             without_band[disposition] = without_band.get(disposition, 0) + 1
@@ -145,6 +160,7 @@ def compute_band_metrics(
         "hashed_events_without_band": sum(without_band.values()),
         "without_band_by_disposition": dict(sorted(without_band.items())),
         "inherited_without_escalation": inherited_without_escalation,
+        "closed_by_verdict": closed,
         "note": (
             "Banda minima la T0 (P2.6): decizia sta in depozit, nu pe fir. Ce "
             "cereri de dovezi au urmat nu se vede aici. Se publica TABELUL, nu o "
@@ -159,7 +175,10 @@ def compute_band_metrics(
             "escaladeaza din motiv de noutate (CORPUS.md 5.4), iar inherit ca "
             "parcul a platit deja escaladarea continutului. Pentru criteriile 1 si "
             "5, escalate e doar o margine superioara. O rulare cu hold > 0 nu e "
-            "comparabila cu una fara."
+            "comparabila cu una fara. closed_by_verdict numara, pe decizia benzii, "
+            "evenimentele care aveau la sosire un verdict valabil pentru agentul lor "
+            "(PROTOCOL.md 5.2); decizia benzii nu se schimba, deci ele sunt numarate "
+            "si in cells."
         ),
     }
 

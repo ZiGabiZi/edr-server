@@ -289,7 +289,12 @@ def disclosure_metrics(
     # scrie în aceeași tranzacție cu decizia, deci un `inherit` găsește mereu în
     # bază evenimentul care i-a adus conținutul.
     metrics["band"] = compute_band_metrics(
-        events, band_rows, event_store.escalated_hashes()
+        events,
+        band_rows,
+        event_store.escalated_hashes(),
+        event_store.events_closed_by_verdict(
+            None if scope.covers_all_runs else scope.run_id
+        ),
     )
 
     # Ce s-a aflat după `hold`. Deciziile de mai sus rămân cele de la sosire.

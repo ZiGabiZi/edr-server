@@ -284,6 +284,18 @@ _SCHEMA = (
         CHECK (prior_sighting IN (0, 1))
     )
     """,
+    # Evenimentele care aveau la sosire un verdict valabil pentru agentul lor
+    # (`close_verdict`, contracts/PROTOCOL.md §5.2). `request_id` e cererea a cărei
+    # dovadă a dat verdictul.
+    #
+    # Tabel separat, nu o decizie nouă în `event_band`: politica benzii și pragurile
+    # fixate pe tabelul ei rămân neschimbate.
+    """
+    CREATE TABLE IF NOT EXISTS event_close_verdict (
+        event_id   INTEGER NOT NULL PRIMARY KEY,
+        request_id TEXT NOT NULL
+    )
+    """,
     # Sosirile cu un `client_event_id` cunoscut, dar cu alt `sha256`.
     #
     # Deduplicarea păstrează rândul vechi, deci fără tabelul acesta hash-ul al
@@ -469,6 +481,10 @@ _INSERT_EVENT_BAND = """
     VALUES (?, ?, ?, ?)
 """
 
+_INSERT_CLOSE_VERDICT = """
+    INSERT INTO event_close_verdict (event_id, request_id) VALUES (?, ?)
+"""
+
 
 _INSERT_EVENT_ID_CONFLICT = """
     INSERT INTO event_id_conflicts
@@ -478,10 +494,11 @@ _INSERT_EVENT_ID_CONFLICT = """
 
 
 # Ce primește `insert_event` ca să încheie un eveniment cu hash: din conexiune și
-# prevalența citită în tranzacție, evenimentul de stocat și rândul benzii.
+# prevalența citită în tranzacție, evenimentul de stocat, rândul benzii și cererea
+# care a dat verdictul, dacă unul închide evenimentul.
 Completion = Callable[
     [sqlite3.Connection, Dict[str, Any]],
-    Tuple[Dict[str, Any], Optional[Dict[str, Any]]],
+    Tuple[Dict[str, Any], Optional[Dict[str, Any]], Optional[str]],
 ]
 
 
@@ -599,17 +616,18 @@ def insert_event(
     Persistă un eveniment și îi întoarce forma stocată, cu event_id din bază.
 
     Tot ce lasă în urmă o primă sosire — vederea din registrul de prevalență,
-    evenimentul, plicul și decizia benzii — se scrie într-o SINGURĂ tranzacție,
-    sub același lacăt. Cât vederea avea commit-ul ei, înaintea evenimentului, o
-    inserare picată lăsa în registru un conținut fără eveniment, iar următoarea
-    sosire a lui, retransmisie sau altă mașină, primea `inherit` fără ca cineva
-    să-l fi escaladat.
+    evenimentul, plicul, decizia benzii și închiderea printr-un verdict — se scrie
+    într-o SINGURĂ tranzacție, sub același lacăt. Cât vederea avea commit-ul ei,
+    înaintea evenimentului, o inserare picată lăsa în registru un conținut fără
+    eveniment, iar următoarea sosire a lui, retransmisie sau altă mașină, primea
+    `inherit` fără ca cineva să-l fi escaladat.
 
     `complete` există fiindcă decizia depinde de ce se citește înăuntrul
     tranzacției. Se cheamă numai pentru un eveniment nou cu `sha256`, primește
     prevalența de după vedere (`agents`, `park_agents`, `first_seen`,
-    `prior_sighting`) și întoarce evenimentul de stocat și rândul benzii
-    (`policy`, `decision`, `prior_sighting`) sau `None`. Primește și conexiunea,
+    `prior_sighting`) și întoarce evenimentul de stocat, rândul benzii
+    (`policy`, `decision`, `prior_sighting`) sau `None` și cererea a cărei dovadă
+    a dat verdictul care îl închide, sau `None`. Primește și conexiunea,
     ca să poată scrie în aceeași tranzacție. Rulează cu lacătul DEȚINUT: nu are
     voie să cheme funcțiile publice ale depozitului, fiindcă `_lock` nu e
     reentrant. Fără `complete` nu se înregistrează nicio vedere.
@@ -725,11 +743,12 @@ def _insert_new_event_locked(
     complete: Optional[Completion],
 ) -> Optional[Dict[str, Any]]:
     """
-    Scrie vederea, evenimentul, plicul și banda, FĂRĂ commit. Cere _lock deținut.
+    Scrie tot ce lasă în urmă o primă sosire, FĂRĂ commit. Cere _lock deținut.
 
     `None` dacă inserarea a fost sărită ca duplicat.
     """
     band: Optional[Dict[str, Any]] = None
+    closed_by: Optional[str] = None
     digest = event.get("sha256")
 
     if digest is not None and complete is not None:
@@ -740,7 +759,7 @@ def _insert_new_event_locked(
         sighting = _record_and_count_sighting_locked(
             connection, bytes.fromhex(digest), event["agent_id"], event["received_at"]
         )
-        event, band = complete(connection, sighting)
+        event, band, closed_by = complete(connection, sighting)
 
     cursor = connection.execute(
         _INSERT_EVENT,
@@ -774,6 +793,9 @@ def _insert_new_event_locked(
                 1 if band["prior_sighting"] else 0,
             ),
         )
+
+    if closed_by is not None:
+        connection.execute(_INSERT_CLOSE_VERDICT, (event_id, closed_by))
 
     return {**event, "event_id": event_id}
 
@@ -925,6 +947,26 @@ def band_by_event(run_id: Optional[str] = None) -> Dict[int, Dict[str, Any]]:
         }
         for event_id, policy, decision, prior in rows
     }
+
+
+def events_closed_by_verdict(run_id: Optional[str] = None) -> Set[int]:
+    """Evenimentele care aveau la sosire un verdict valabil pentru agentul lor."""
+    query = "SELECT event_id FROM event_close_verdict"
+    parameters: tuple = ()
+
+    if run_id is not None:
+        query += " JOIN events USING (event_id) WHERE run_id = ?"
+        parameters = (run_id,)
+
+    with _lock:
+        connection = _connection_locked()
+
+        try:
+            rows = connection.execute(query, parameters).fetchall()
+        except sqlite3.Error as error:
+            raise EventStoreError(f"Could not read closed events: {error}") from error
+
+    return {event_id for (event_id,) in rows}
 
 
 def escalated_hashes() -> Set[str]:

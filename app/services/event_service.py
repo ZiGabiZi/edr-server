@@ -109,11 +109,11 @@ def create_event(event: EventCreateRequest, body_bytes: Optional[int] = None) ->
     în depozit, sub lacătul scrierii, iar o căutare făcută aici, înainte, ar lăsa
     între ea și inserare loc pentru o a doua cerere.
 
-    Prevalența și banda NU se calculează aici, ci în `complete`, pe care
-    depozitul îl cheamă în tranzacția evenimentului. Vederea, evenimentul și
-    decizia se confirmă deci împreună sau deloc: o inserare picată nu lasă în
-    registru un conținut pe care următoarea sosire să-l moștenească fără ca
-    cineva să-l fi escaladat, iar o retransmisie nu atinge registrul. La fel și
+    Prevalența, banda și închiderea printr-un verdict NU se calculează aici, ci în
+    `complete`, pe care depozitul îl cheamă în tranzacția evenimentului. Vederea,
+    evenimentul și decizia se confirmă deci împreună sau deloc: o inserare picată
+    nu lasă în registru un conținut pe care următoarea sosire să-l moștenească fără
+    ca cineva să-l fi escaladat, iar o retransmisie nu atinge registrul. La fel și
     cererea de dovezi: fără ea, un eveniment escaladat ar aștepta la nesfârșit,
     fiindcă retransmisia lui nu mai trece prin bandă.
     """
@@ -147,14 +147,18 @@ def create_event(event: EventCreateRequest, body_bytes: Optional[int] = None) ->
 
     def complete(
         connection: sqlite3.Connection, sighting: Dict[str, Any]
-    ) -> Tuple[Dict[str, Any], Optional[dict]]:
+    ) -> Tuple[Dict[str, Any], Optional[dict], Optional[str]]:
         # Banda minimă (P2.6): decizia din dispoziția și prevalența PRIMEI
         # sosiri. Stă în `event_band`, nu în payload: payload-ul e răspunsul
         # rutei, iar agentul află prin `next_action` doar că există o cerere.
         band = uncertainty_band.for_event(reputation, sighting["prior_sighting"])
-        _follow_analysis(connection, event, band)
+        closed_by = _follow_analysis(connection, event, band)
 
-        return {**new_event, "prevalence": prevalence.block(sighting)}, band
+        return (
+            {**new_event, "prevalence": prevalence.block(sighting)},
+            band,
+            closed_by,
+        )
 
     stored = event_store.insert_event(
         new_event, body_bytes=body_bytes, complete=complete
@@ -170,25 +174,41 @@ def create_event(event: EventCreateRequest, body_bytes: Optional[int] = None) ->
 
 def _follow_analysis(
     connection: sqlite3.Connection, event: EventCreateRequest, band: Optional[dict]
-) -> None:
+) -> Optional[str]:
     """
     Ține minte raportarea și, dacă banda n-a închis conținutul, îi cere dovada.
 
     Și la `inherit`: banda știe doar că parcul a mai văzut conținutul, nu și că
     analiza lui a pornit. Asta o spune starea lui.
+
+    Întoarce cererea care a dat verdictul, dacă unul închide evenimentul.
     """
-    # Fără cale nu se știe clasa extensiei, iar fără identificator agentul n-ar
-    # găsi fișierul: un astfel de eveniment se păstrează, dar nu poate fi cerut.
-    if event.sha256 is None or not event.file_path or not event.client_event_id:
-        return
+    # Fără cale nu se știe clasa extensiei, deci nici despre ce conținut e vorba.
+    if event.sha256 is None or not event.file_path:
+        return None
 
     content = Content(
         event.sha256, extension_class(extension_from_path(event.file_path))
     )
+    # Fără identificator, agentul n-ar găsi fișierul: evenimentul se păstrează, dar
+    # nu poate fi cerut.
+    if event.client_event_id:
+        _follow_report(connection, content, event.agent_id, event.client_event_id, band)
+
+    # După cerere: verdictul poate fi dat chiar acum, din dovada primită pentru
+    # aceiași octeți cu altă extensie.
+    return content_state.closing_request(connection, content, event.agent_id)
+
+
+def _follow_report(
+    connection: sqlite3.Connection,
+    content: Content,
+    agent_id: str,
+    client_event_id: str,
+    band: Optional[dict],
+) -> None:
     now = datetime.now(timezone.utc)
-    content_state.record_report(
-        connection, content, event.agent_id, event.client_event_id, now
-    )
+    content_state.record_report(connection, content, agent_id, client_event_id, now)
 
     if band is None:
         return
@@ -197,7 +217,7 @@ def _follow_analysis(
         held_contents.hold(connection, content, now)
     elif band["decision"] in uncertainty_band.SENT_TO_ANALYSIS:
         content_state.request_evidence(
-            connection, content, event.agent_id, partial(is_offline, now=now), now
+            connection, content, agent_id, partial(is_offline, now=now), now
         )
 
 

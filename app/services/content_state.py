@@ -16,6 +16,8 @@ apoi redenumit e același fișier.
 
 Un verdict dat după un singur agent mai cere o dovadă, de la altul (§5.2). Cât o
 așteaptă, conținutul rămâne `inchis`; cererea se vede doar în evidența cererilor.
+Starea e una pentru tot parcul, deci nu spune și pentru cine e valabil verdictul:
+asta răspunde `closing_request`.
 
 Stările `esuat` și `notat_T1` din contract nu apar în bază: eșecul unui agent sau
 sosirea dovezii și ce urmează după ele se scriu în aceeași tranzacție.
@@ -88,6 +90,27 @@ def state_of(connection: sqlite3.Connection, content: Content) -> Optional[str]:
         _key(content),
     ).fetchone()
     return row[0] if row is not None else None
+
+
+def closing_request(
+    connection: sqlite3.Connection, content: Content, agent_id: str
+) -> Optional[str]:
+    """
+    Cererea a cărei dovadă a dat verdictul care închide conținutul pentru agent.
+
+    None dacă nu are verdict sau dacă verdictul e al altui agent și nu l-a confirmat
+    nimeni: altfel, un singur agent compromis ar închide fișierul pe toate mașinile.
+    """
+    if state_of(connection, content) != CLOSED:
+        return None
+
+    known = known_evidence(connection, content)
+    if not known:
+        return None
+    first = known[0]
+    if agent_id != first.agent_id and not is_confirmed(known):
+        return None
+    return first.request_id
 
 
 def request_evidence(
