@@ -65,8 +65,9 @@ REPORT_TOO_OLD = "report_too_old"
 # Cererea s-a încheiat fără ca agentul să fi avut ocazia să răspundă.
 NEVER_ASKED = frozenset({AGENT_OFFLINE, REPORT_TOO_OLD})
 
-_ANSWERED = AGENT_OUTCOMES | {INVALID_ANSWER}
-_OUTCOMES = _ANSWERED | NEVER_ASKED | {EXPIRED}
+# Cererea s-a încheiat cu un răspuns, bun sau greșit.
+ANSWERED = AGENT_OUTCOMES | {INVALID_ANSWER}
+OUTCOMES = ANSWERED | NEVER_ASKED | {EXPIRED}
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,19 @@ class Request:
     agent_id: str
     client_event_id: str
     confirmation: bool
+
+
+@dataclass(frozen=True)
+class ClosedRequests:
+    """Cererile unui agent încheiate cu același rezultat."""
+
+    agent_id: str
+    tier: str
+    outcome: str
+    count: int
+    # Câte au un răspuns cu mărimea cunoscută și câți octeți au ele.
+    sized_answers: int
+    answer_bytes: int
 
 
 class RequestGone(Exception):
@@ -218,7 +232,7 @@ def request_answered_by(
         raise RequestGone(request_id)
 
     *columns, first_sent_at, outcome = row
-    if outcome in _ANSWERED:
+    if outcome in ANSWERED:
         raise AlreadyAnswered(request_id)
     if outcome is not None or first_sent_at <= _oldest_valid(now):
         raise RequestGone(request_id)
@@ -240,7 +254,7 @@ def close_request(
     `run_id` e rularea curentă, ca la evenimente: octeții unui răspuns aparțin
     rulării în care au sosit.
     """
-    if outcome not in _OUTCOMES:
+    if outcome not in OUTCOMES:
         raise ValueError(f"{outcome!r} is not a disclosure outcome")
 
     cursor = connection.execute(
@@ -316,25 +330,44 @@ def closed_requests(
     return [(_request(columns), outcome) for *columns, outcome in rows]
 
 
-def stored_answer_bytes(
+def count_closed(
     connection: sqlite3.Connection,
     run_id: Optional[str] = None,
     agent_id: Optional[str] = None,
-) -> int:
+) -> List[ClosedRequests]:
     """
-    Octeții răspunsurilor păstrate, dintr-o rulare și de la un agent sau de la toți.
+    Cererile încheiate într-o rulare, sau în toate, pe agent, treaptă și rezultat.
 
     Un răspuns respins cu 409 sau 410 nu e aici: nu a încheiat nicio cerere.
     """
-    (total,) = connection.execute(
+    rows = connection.execute(
         """
-        SELECT COALESCE(SUM(answer_bytes), 0) FROM disclosure_requests
-        WHERE (:run_id IS NULL OR closed_run_id = :run_id)
+        SELECT agent_id, tier, outcome,
+               COUNT(*), COUNT(answer_bytes), COALESCE(SUM(answer_bytes), 0)
+        FROM disclosure_requests
+        WHERE closed_at IS NOT NULL
+          AND (:run_id IS NULL OR closed_run_id = :run_id)
           AND (:agent_id IS NULL OR agent_id = :agent_id)
+        GROUP BY agent_id, tier, outcome
+        ORDER BY agent_id, tier, outcome
         """,
         {"run_id": run_id, "agent_id": agent_id},
+    )
+    return [ClosedRequests(*row) for row in rows]
+
+
+def count_open(
+    connection: sqlite3.Connection, agent_id: Optional[str] = None
+) -> Tuple[int, int]:
+    """Câte cereri sunt deschise acum: cele trimise și cele care așteaptă."""
+    total, sent = connection.execute(
+        """
+        SELECT COUNT(*), COUNT(first_sent_at) FROM disclosure_requests
+        WHERE closed_at IS NULL AND (:agent_id IS NULL OR agent_id = :agent_id)
+        """,
+        {"agent_id": agent_id},
     ).fetchone()
-    return total
+    return sent, total - sent
 
 
 _COLUMNS = (

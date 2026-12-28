@@ -233,6 +233,7 @@ GET /api/metrics/disclosure
 | `reputation` | dispozițiile de la T0 | §3.5 |
 | `prevalence` | pe câte mașini a văzut parcul fiecare conținut | §3.6 |
 | `band` | ce ar decide banda minimă la T0 | §3.7 |
+| `requests` | cum s-au încheiat cererile de dovezi și câți octeți a trimis fiecare endpoint | `PROTOCOL.md` §6.8 |
 | `ingestion` | câte sosiri au refolosit un `client_event_id` cu alt hash | §1.3 |
 
 **Numărătorul e măsurat, nu estimat.** Agentul declară în antete câți octeți a
@@ -682,8 +683,8 @@ Partea de server a lucrării:
 ## Ce urmează
 
 **Treapta T1 și escaladarea reală.** Serverul cere vectorul T1 al unui fișier
-necunoscut în răspunsul la heartbeat și îl judecă. Lipsesc numărarea cererilor pe
-rezultat, confirmarea de la al doilea agent și proba cap-coadă.
+necunoscut în răspunsul la heartbeat și îl judecă. Lipsesc costul cererilor trimise
+de server, confirmarea de la al doilea agent și proba cap-coadă.
 `collect_file_path` din directiva de heartbeat e un câmp nefolosit.
 
 Oracolul e calculat: motorul din `app/analysis/` a rulat pe fișierul întreg,

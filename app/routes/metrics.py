@@ -13,6 +13,7 @@ from app.services.disclosure_metrics import compute_disclosure_metrics
 from app.services.band_metrics import compute_band_metrics
 from app.services.prevalence_metrics import compute_prevalence_metrics
 from app.services.reputation_metrics import compute_reputation_metrics
+from app.services.request_metrics import compute_request_metrics
 
 
 router = APIRouter(
@@ -131,13 +132,14 @@ def disclosure_metrics(
         else event_service.get_all_events(scope.run_id)
     )
 
-    # Partea dovezilor când numărătorul e estimat. Citită înaintea canalelor: un
-    # răspuns se numără pe fir înainte să ajungă în bază, deci unul găsit aici e
-    # sigur și acolo.
+    # Cererile de dovezi, și din ele partea dovezilor când numărătorul e estimat.
+    # Citite înaintea canalelor: un răspuns se numără pe fir înainte să ajungă în
+    # bază, deci unul găsit aici e sigur și acolo.
     with event_store.transaction() as connection:
-        stored_evidence_bytes = disclosure_requests.stored_answer_bytes(
-            connection, None if scope.covers_all_runs else scope.run_id, agent_id
+        closed_requests = disclosure_requests.count_closed(
+            connection, scope.run_id, agent_id
         )
+        open_requests = disclosure_requests.count_open(connection, agent_id)
 
     # Măsurătoarea pe canale, luată ÎNAINTE de calcul: numărătorul afirmației
     # centrale sunt evenimentele și dovezile, și doar ele. Controlul e prag
@@ -172,7 +174,7 @@ def disclosure_metrics(
         measured_channel_messages=measured_events["messages"] if applies else None,
         measured_envelope_bytes=envelopes,
         measured_evidence_bytes=measured_evidence["bytes"] if applies else 0,
-        stored_evidence_bytes=stored_evidence_bytes,
+        stored_evidence_bytes=sum(row.answer_bytes for row in closed_requests),
     )
 
     # Canalele întregi, alături de numărător. Podeaua din §1.4 nu se mai
@@ -263,6 +265,8 @@ def disclosure_metrics(
     metrics["band"] = compute_band_metrics(
         events, band_rows, event_store.escalated_hashes()
     )
+
+    metrics["requests"] = compute_request_metrics(closed_requests, *open_requests)
 
     # Retransmisiile care nu sunt retransmisii (METRICS.md §1.3). Se citesc din
     # depozit, pe rularea în care au sosit, deci supraviețuiesc repornirii.

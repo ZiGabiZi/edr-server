@@ -23,6 +23,7 @@ import app.services.disclosure_requests as ledger
 import app.services.event_store as event_store
 from app.services.disclosure_requests import (
     AGENT_OUTCOMES,
+    ClosedRequests,
     EXPIRED,
     INVALID_ANSWER,
     AlreadyAnswered,
@@ -225,28 +226,62 @@ def test_the_next_requests_are_known_without_being_sent():
     assert _leaving_next(now=NOW + FIVE_MINUTES) == requests[8:]
 
 
-def test_the_stored_answers_are_added_up_by_run_and_agent():
-    def total(run_id=None, agent_id=None):
+def test_the_closed_requests_are_counted_by_run_and_agent():
+    def closed(run_id=None, agent_id=None):
         with event_store.transaction() as connection:
-            return ledger.stored_answer_bytes(connection, run_id, agent_id)
+            return ledger.count_closed(connection, run_id, agent_id)
 
-    assert total() == 0
+    assert closed() == []
 
-    first, second, unsized = (_open(_content(n)) for n in range(3))
-    other = _open(_content(3), "agent-2")
-    _open(_content(4))
-    _heartbeat()
-    _heartbeat("agent-2")
+    first, second, unsized, expired = (_open(_content(n)) for n in range(4))
+    other = _open(_content(4), "agent-2")
+    _open(_content(5))
     _close(first, answer_bytes=400)
     _close(second, answer_bytes=30)
     _close(unsized)
+    _close(expired, ledger.EXPIRED)
     with event_store.transaction() as connection:
         ledger.close_request(connection, other.request_id, "ok", "rulare-2", NOW, 5)
 
-    assert total() == 435
-    assert total("rulare-1") == 430
-    assert total(agent_id="agent-2") == total("rulare-2", "agent-2") == 5
-    assert total("rulare-1", "agent-2") == total("alta") == 0
+    of_first_run = [
+        ClosedRequests("agent-1", "T1", "expired", 1, 0, 0),
+        ClosedRequests("agent-1", "T1", "ok", 3, 2, 430),
+    ]
+    of_second_run = [ClosedRequests("agent-2", "T1", "ok", 1, 1, 5)]
+
+    assert closed() == of_first_run + of_second_run
+    assert closed("rulare-1") == closed(agent_id="agent-1") == of_first_run
+    assert closed("rulare-2", "agent-2") == of_second_run
+    assert closed("rulare-1", "agent-2") == closed("alta") == []
+
+
+def test_the_closed_requests_of_two_tiers_are_not_added_together(monkeypatch):
+    _close(_open(_content(1)), answer_bytes=400)
+    monkeypatch.setattr(ledger, "_TIER", "T3")
+    _close(_open(_content(2)), answer_bytes=7_000)
+
+    with event_store.transaction() as connection:
+        assert ledger.count_closed(connection) == [
+            ClosedRequests("agent-1", "T1", "ok", 1, 1, 400),
+            ClosedRequests("agent-1", "T3", "ok", 1, 1, 7_000),
+        ]
+
+
+def test_the_open_requests_are_counted_by_whether_they_left():
+    def opened(agent_id=None):
+        with event_store.transaction() as connection:
+            return ledger.count_open(connection, agent_id)
+
+    assert opened() == (0, 0)
+
+    requests = [_open(_content(n)) for n in range(10)]
+    _open(_content(10), "agent-2")
+    _heartbeat()
+    _close(requests[0])
+
+    assert opened() == (7, 3)
+    assert opened("agent-1") == (7, 2)
+    assert opened("agent-2") == (0, 1)
 
 
 def test_a_lower_limit_does_not_let_the_waiting_ones_out(monkeypatch):
