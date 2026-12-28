@@ -18,6 +18,7 @@ from app.schemas.event import EventCreateRequest
 from app.services import (
     content_state,
     event_store,
+    held_contents,
     measurement_run,
     prevalence,
     reputation_disposition,
@@ -48,11 +49,6 @@ from pdp import extension_from_path
 #     decât o întreabă cineva.
 _runs_observed_lock = Lock()
 _runs_observed: Set[str] = set()
-
-
-# Deciziile benzii care nu închid conținutul la T0. `hold` lipsește: acolo nu se
-# știe încă dacă e nevoie de analiză.
-_SENT_TO_ANALYSIS = frozenset({uncertainty_band.ESCALATE, uncertainty_band.INHERIT})
 
 
 def utc_now() -> str:
@@ -194,7 +190,12 @@ def _follow_analysis(
         connection, content, event.agent_id, event.client_event_id, now
     )
 
-    if band is not None and band["decision"] in _SENT_TO_ANALYSIS:
+    if band is None:
+        return
+
+    if band["decision"] == uncertainty_band.HOLD:
+        held_contents.hold(connection, content, now)
+    elif band["decision"] in uncertainty_band.SENT_TO_ANALYSIS:
         content_state.request_evidence(
             connection, content, event.agent_id, partial(is_offline, now=now), now
         )

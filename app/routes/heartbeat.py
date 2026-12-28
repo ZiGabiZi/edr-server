@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from app.schemas.heartbeat import HeartbeatRequest, HeartbeatDirective, HeartbeatResponse
 from app.schemas.event import EventCreateRequest
 from app.security import authenticated_agent_id, require_identity_match
@@ -9,6 +9,7 @@ from app.services.event_service import (
     create_event,
     utc_now,
 )
+from app.services.held_contents import release_held_contents
 
 router = APIRouter(prefix="/api/agents", tags=["Heartbeat"])
 
@@ -16,6 +17,7 @@ router = APIRouter(prefix="/api/agents", tags=["Heartbeat"])
 def receive_heartbeat(
     agent_id: str,
     body: HeartbeatRequest,
+    background: BackgroundTasks,
     caller_agent_id: str = Depends(authenticated_agent_id),
 ) -> HeartbeatResponse:
     if agent_id != body.agent_id:
@@ -33,6 +35,9 @@ def receive_heartbeat(
     require_identity_match(caller_agent_id, agent_id)
 
     review_open_requests()
+    # După ce pleacă răspunsul: deschiderea instantaneului de reputație citește tot
+    # fișierul, iar agentul nu trebuie să aștepte după ea.
+    background.add_task(release_held_contents)
 
     result = record_heartbeat(
         agent_id, body.sequence, body.agent_instance_id, body.monitoring

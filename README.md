@@ -480,6 +480,11 @@ prima mașină, iar celelalte moștenesc verdictul. Rândul de amenințare e pri
 deci un fișier malițios cunoscut se închide ca amenințare oricât de răspândit
 ar fi.
 
+**Un `hold` nu așteaptă o a doua vedere.** Când depozitul de reputație răspunde din
+nou, serverul întreabă de fiecare conținut rămas în `hold`, iar cele necunoscute
+pleacă la analiză (`PROTOCOL.md` §5.8). Decizia evenimentului rămâne `hold`; ce s-a
+aflat după apare în `band.held_contents`.
+
 Cifra publicată e **tabelul**, în secțiunea `band` (`METRICS.md` 3.7): celulele
 dispoziție × văzut înainte × prevalență la sosire, din care se citește orice
 politică fără altă rulare. Alături stau ambele politici pre-înregistrate

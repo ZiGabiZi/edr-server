@@ -7,6 +7,7 @@ from app.services import (
     disclosure_requests,
     event_service,
     event_store,
+    held_contents,
     wire_accounting,
 )
 from app.services.disclosure_metrics import compute_disclosure_metrics
@@ -286,6 +287,9 @@ def disclosure_metrics(
     metrics["band"] = compute_band_metrics(
         events, band_rows, event_store.escalated_hashes()
     )
+
+    # Ce s-a aflat după `hold`. Deciziile de mai sus rămân cele de la sosire.
+    metrics["band"]["held_contents"] = held_contents.totals()
 
     metrics["requests"] = compute_request_metrics(
         closed_requests, *open_requests, *sent_requests

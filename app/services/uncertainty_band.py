@@ -68,6 +68,10 @@ CLOSE_KNOWN = "close_known"
 
 DECISIONS: Tuple[str, ...] = (CLOSE_THREAT, HOLD, ESCALATE, INHERIT, CLOSE_KNOWN)
 
+# Deciziile care nu închid conținutul la T0. `hold` lipsește: acolo nu se știe încă
+# dacă e nevoie de analiză.
+SENT_TO_ANALYSIS: FrozenSet[str] = frozenset({ESCALATE, INHERIT})
+
 
 # Un rând: (dispozițiile, „văzut înainte" — None înseamnă oricum, decizia).
 _Row = Tuple[FrozenSet[str], Optional[bool], str]

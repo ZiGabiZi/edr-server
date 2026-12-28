@@ -16,6 +16,8 @@ trece la fel de bine cu un tabel greșit, iar tabelele greșite de aici sunt toa
 
 import hashlib
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -24,7 +26,9 @@ import app.services.reputation_build as reputation_build
 import app.services.reputation_disposition as reputation_disposition
 import app.services.reputation_store as reputation_store
 import app.services.uncertainty_band as band
+from app.schemas.event import EventCreateRequest
 from app.services.band_metrics import compute_band_metrics
+from app.services.event_service import create_event
 
 
 MALICIOS = hashlib.sha256(b"banda-amenintare").digest()
@@ -114,6 +118,14 @@ def _parc(client, primul, cate):
 
 def _decizii():
     return [row["decision"] for _, row in sorted(event_store.band_by_event().items())]
+
+
+def _cereri():
+    with event_store.transaction() as conexiune:
+        (cate,) = conexiune.execute(
+            "SELECT COUNT(*) FROM disclosure_requests"
+        ).fetchone()
+    return cate
 
 
 def _banda(client):
@@ -356,6 +368,42 @@ def test_a_failed_insert_leaves_no_sighting_to_inherit_from(
 
     assert _decizii() == [band.ESCALATE]
     assert _banda(client)["inherited_without_escalation"] == 0
+    assert _cereri() == 1
+
+
+def test_retransmissions_that_arrive_together_escalate_once(
+    client, registered_agent_id, instantaneu, monkeypatch
+):
+    """
+    Niciuna nu are voie să moștenească de la cealaltă: conținutul ar rămâne fără
+    cerere. Toate trec de reputație înainte ca vreuna să ajungă la inserare.
+    """
+    impreuna = threading.Barrier(8)
+    consulta = reputation_disposition.for_event
+
+    def asteapta(sha256, run_id):
+        raspuns = consulta(sha256, run_id)
+        impreuna.wait(timeout=10)
+        return raspuns
+
+    monkeypatch.setattr(reputation_disposition, "for_event", asteapta)
+    eveniment = EventCreateRequest(
+        agent_id=registered_agent_id,
+        event_type="file_created",
+        client_event_id="evt-1",
+        file_path="C:\\EDR_Test\\proba.exe",
+        sha256=NECUNOSCUT.hex(),
+        hash_status="ok",
+        file_size=2048,
+    )
+
+    with ThreadPoolExecutor(8) as fire:
+        stocate = list(fire.map(lambda _: create_event(eveniment), range(8)))
+
+    assert len({stocat["event_id"] for stocat in stocate}) == 1
+    assert _decizii() == [band.ESCALATE]
+    assert event_store.prevalence_of(NECUNOSCUT)["agents"] == 1
+    assert _cereri() == 1
 
 
 def test_an_error_outside_sqlite_also_undoes_the_sighting(

@@ -198,6 +198,23 @@ def for_event(sha256_hex: Optional[str], run_id: str) -> Optional[Dict[str, Any]
     return describe(cunoastere)
 
 
+def for_held_content(sha256_hex: str, run_id: str) -> Optional[str]:
+    """
+    Dispoziția unui conținut rămas în `hold`; None cât depozitul tot nu răspunde.
+
+    Eșecul nu se scrie în jurnal: întrebarea se repetă la fiecare heartbeat, iar
+    pana e deja acolo, de la evenimentul care a adus conținutul.
+    """
+    try:
+        knowledge = reputation_store.lookup(bytes.fromhex(sha256_hex))
+    except ReputationStoreError:
+        return None
+
+    _record_snapshot_once(run_id)
+
+    return _disposition_of(knowledge)
+
+
 def reset_for_tests() -> None:
     """Uită ce rulări au fost consemnate, ca testul următor să pornească curat."""
     with _recorded_lock:

@@ -378,6 +378,23 @@ _SCHEMA = (
         PRIMARY KEY (sha256, extension_class, agent_id)
     ) WITHOUT ROWID
     """,
+    # Conținuturile sosite cât depozitul de reputație nu răspundea. Regulile sunt în
+    # held_contents.py. `event_band` păstrează decizia `hold` a fiecărui eveniment;
+    # aici stă ce s-a aflat după aceea despre conținut.
+    """
+    CREATE TABLE IF NOT EXISTS held_contents (
+        sha256          BLOB NOT NULL,
+        extension_class TEXT NOT NULL,
+        held_at         TEXT NOT NULL,
+        released_at     TEXT,
+        disposition     TEXT,
+
+        CHECK (length(sha256) = 32),
+        CHECK ((released_at IS NULL) = (disposition IS NULL)),
+
+        PRIMARY KEY (sha256, extension_class)
+    ) WITHOUT ROWID
+    """,
     # Vectorii T1 primiți. Agentul, conținutul și momentul se citesc din cerere.
     #
     # Se păstrează octeții, nu vectorul decodat: din ei se poate recalcula verdictul
