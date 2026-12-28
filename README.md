@@ -25,7 +25,7 @@ Lucrare de licență.
 | Treaptă | Ce primește serverul | Ce poate decide | Stadiu |
 |---|---|---|---|
 | T0 | amprenta SHA-256 și metadatele, niciun octet de conținut | reputația amprentei, memoria parcului, un verdict deja obținut | implementată și măsurată pe parc |
-| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | extractorul [`pdp/`](pdp/), identic cu al agentului, e scris și testat, la fel motorul care îl judecă; serverul nu cere încă vectorul |
+| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | implementată și probată cap la cap pe un singur calculator; nemăsurată încă pe parc |
 | T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | scoasă din scara implicită: la [testul offline](measurements/putere-1-rezultate.md) a costat mai mult decât a economisit |
 | T3 | fișierul întreg, cu amprenta recalculată de server | verdictul complet | proiectată; e scrisă doar judecata fișierului întreg, aceeași ca a oracolului |
 
@@ -49,16 +49,18 @@ e în [contracts/METRICS.md](contracts/METRICS.md).
   RDS (NIST) și MalwareBazaar, pe două axe, cu răspunsul dat ca dispoziție de
   treaptă, niciodată ca verdict.
 - **Ține memoria parcului**: pe câte mașini a văzut fiecare conținut.
-- **Decide la T0, în banda minimă,** dacă un fișier s-ar închide aici sau ar
-  urca pe scară, și consemnează decizia.
+- **Decide la T0, în banda minimă,** dacă un fișier se închide aici sau urcă pe
+  scară, și consemnează decizia.
+- **Cere vectorul T1** al fișierelor care urcă, îl judecă și ține minte verdictul.
+  Cere aceeași dovadă și altei mașini, ca un singur agent să nu poată decide pentru
+  tot parcul.
 - **Măsoară pe fir cât a plecat de pe fiecare endpoint** și publică raportul
   față de un sistem care ar urca tot, pe rulări de măsurătoare cu nume.
 - **Păstrează pre-înregistrările** măsurătorilor în [measurements/](measurements/):
   predicțiile se comit înainte de rulare.
 - **Are extractorul T1, [`pdp/`](pdp/)**, același pachet ca pe agent, fișier cu
-  fișier. Serverul îl va folosi ca să refacă singur vectorul din fișierul întreg
-  și să calculeze verdictul de referință. Ce descrie și de ce iese identic pe
-  două sisteme e explicat în
+  fișier. Serverul citește cu el vectorul primit; la T3 va reface singur vectorul
+  din fișierul întreg. Ce descrie și de ce iese identic pe două sisteme e explicat în
   [README-ul agentului](https://github.com/ZiGabiZi/edr-agent#pdp-un-fișier-descris-în-cel-mult-128-de-octeți),
   unde e scris pachetul.
 
@@ -93,8 +95,9 @@ e în [contracts/METRICS.md](contracts/METRICS.md).
 |---|---|---|---|
 | `/health` | GET | — | verificare de disponibilitate |
 | `/api/agents/register` | POST | secret de înrolare **sau** cheie de agent | înrolează sau re-înregistrează, emite cheia |
-| `/api/agents/{id}/heartbeat` | POST | cheia lui `{id}` | starea agentului, verdict de continuitate, directive |
+| `/api/agents/{id}/heartbeat` | POST | cheia lui `{id}` | starea agentului, verdict de continuitate, directive, cererile de dovezi |
 | `/api/events` | POST | cheia agentului din corp | ingestie idempotentă de evenimente |
+| `/api/disclosures` | POST | cheia agentului din corp | primește răspunsul la o cerere de dovezi |
 | `/api/runs/{eticheta}` | POST | secret de operator | deschide o rulare de măsurătoare cu nume |
 | `/api/agents/monitoring` | GET | secret de operator | ce endpoint-uri sunt supravegheate și tranzițiile lor |
 | `/api/agents` | GET | **nimic** | inventarul parcului |
@@ -135,7 +138,8 @@ compromis ar putea fabrica activitate pe altă mașină.
 
 ### Ordinea verificărilor e o decizie de securitate
 
-Pe `/api/events`: identitate → legare cu corpul → abia apoi existența agentului.
+Pe `/api/events` și `/api/disclosures`: identitate → legare cu corpul → abia apoi
+existența agentului.
 
 Invers, diferența dintre `404` și `200` ar spune unui agent autentificat care
 `agent_id`-uri există în parc: o rută de enumerare oferită tocmai celui care nu
@@ -148,6 +152,10 @@ are voie să știe.
 cosmetică: agentul ia decizii ireversibile pe baza lor. Un `422` întors greșit îl
 face să-și șteargă un eveniment din coadă; un `409` clasificat ca fatal îl făcea
 să se oprească tăcut la pornire.
+
+Pe `/api/disclosures`, `409` înseamnă doar că răspunsul e deja primit, iar `410` că
+cererea nu mai e deschisă. O cerere a altui agent primește tot `410`, ca una expirată:
+un cod diferit ar spune ce cereri au ceilalți.
 
 Mesajul de `401` nu spune dacă antetul lipsea, era greșit sau fusese revocat. Un
 client legitim n-are ce face cu diferența; unul care ghicește chei ar afla din ea
@@ -232,7 +240,7 @@ GET /api/metrics/disclosure
 | `measured`, `reconciliation` | octeții numărați pe fir și dacă agentul și serverul se încadrează unul pe altul | §7 |
 | `reputation` | dispozițiile de la T0 | §3.5 |
 | `prevalence` | pe câte mașini a văzut parcul fiecare conținut | §3.6 |
-| `band` | ce ar decide banda minimă la T0 | §3.7 |
+| `band` | ce decide banda minimă la T0 și câte sosiri a închis un verdict | §3.7 |
 | `requests` | cum s-au încheiat cererile de dovezi, câți octeți a trimis fiecare endpoint, cât au costat cererile și ce a arătat a doua dovadă | `PROTOCOL.md` §6.8 |
 | `ingestion` | câte sosiri au refolosit un `client_event_id` cu alt hash | §1.3 |
 
@@ -376,9 +384,8 @@ Cinci valori, care enumeră cele patru celule ale 2×2-ului plus indisponibilita
 | `reputation_unavailable` | depozitul **nu a putut fi întrebat** |
 
 **Ce întoarce serverul e o dispoziție de treaptă, nu un verdict.** Spune ce se
-știe la adâncimea T0, atât. Verdictele imuabile, legate de conținut, sunt
-definite în `PROTOCOL.md` (memoria verdictelor) și vin odată cu mașina de
-stări pe amprentă;
+știe la adâncimea T0, atât. Verdictele vin din motor și stau separat, în memoria
+verdictelor (`PROTOCOL.md` §5.2);
 `verdict`, `clean`, `benign` și `safe` sunt **câmpuri interzise** în contractul
 de fir, tocmai ca enumul refuzat în depozit să nu se întoarcă pe legătură.
 
@@ -485,24 +492,49 @@ nou, serverul întreabă de fiecare conținut rămas în `hold`, iar cele necuno
 pleacă la analiză (`PROTOCOL.md` §5.8). Decizia evenimentului rămâne `hold`; ce s-a
 aflat după apare în `band.held_contents`.
 
-**Un fișier redenumit nu e cerut din nou, dacă se poate.** La PE, msi, lnk și arhive,
-extensia schimbă un singur steag din vector, deci serverul judecă fișierul din dovada
-pe care o are (`PROTOCOL.md` §3.7). La scripturi și html o cere din nou.
-
-**Un verdict are nevoie de doi agenți.** Vectorul e o afirmație a agentului, deci
-serverul cere aceeași dovadă și altei mașini care are fișierul (`PROTOCOL.md` §5.2).
-Dacă dovezile diferă, verdictul nu se mai folosește, iar fișierul rămâne nedecis.
-
-**Un verdict închide la T0 sosirile următoare ale fișierului** (`close_verdict`): până
-la confirmare, doar pe mașina care a dat dovada, apoi pe toate. Se scrie separat de
-decizia benzii, care nu se schimbă, și se numără în `band.closed_by_verdict`.
-
 Cifra publicată e **tabelul**, în secțiunea `band` (`METRICS.md` 3.7): celulele
 dispoziție × văzut înainte × prevalență la sosire, din care se citește orice
 politică fără altă rulare. Alături stau ambele politici pre-înregistrate
 (`t0-min-1` și varianta strictă, care tratează `known_software` ca `unknown`),
 plus golurile. Pe parc, banda a dat exact predicția scrisă înainte: 589 de
 escaladări, câte una pe conținut necunoscut, iar în brațul rece 919.
+
+---
+
+## Cererea T1, de la `escalate` la verdict
+
+Când banda trimite un fișier la analiză, serverul îi cere vectorul T1 agentului care
+l-a raportat. Cererea pleacă în răspunsul la heartbeat, iar dovada vine la
+`POST /api/disclosures`. Regulile întregi sunt în `PROTOCOL.md` §5 și §6.
+
+| Întrebarea | Regula |
+|---|---|
+| pe cine întreabă | agentul pornit care a raportat fișierul cel mai recent; dacă nu poate răspunde, pe următorul |
+| câte cereri deodată | cel mult 8 trimise unui agent și fără răspuns; restul așteaptă pe server |
+| cât așteaptă răspunsul | 5 minute de la prima trimitere; dacă agentul tace 90 de secunde, trece mai departe |
+| dacă toți sunt opriți | cererea așteaptă, cel mult 7 zile de la raportare |
+| ce iese | `malițios`, când dovada trece pragul; altfel fișierul rămâne nedecis, pentru T3 |
+
+**Agentul nu așteaptă heartbeat-ul obișnuit.** Răspunsul la eveniment poartă
+`next_action: request_pending`, iar agentul trimite atunci unul imediat.
+
+**O repornire nu pierde cererile.** Ele, dovezile și verdictele stau în baza de
+evenimente. După o repornire, o cerere fără răspuns se trimite din nou, cu termenul
+întreg.
+
+**Un fișier redenumit nu e cerut din nou, dacă se poate.** La PE, msi, lnk și arhive,
+extensia schimbă un singur steag din vector, deci serverul judecă fișierul din dovada
+pe care o are (`PROTOCOL.md` §3.7). La scripturi și html o cere din nou.
+
+**Un verdict are nevoie de doi agenți.** Vectorul e o afirmație a agentului, deci
+serverul cere aceeași dovadă și altei mașini care are fișierul (`PROTOCOL.md` §5.2).
+Dacă același extractor dă dovezi diferite, verdictul nu se mai folosește, iar fișierul
+rămâne nedecis. Dacă extractoarele au versiuni diferite, dovezile nu se pot compara,
+deci e întrebat încă un agent.
+
+**Un verdict închide la T0 sosirile următoare ale fișierului** (`close_verdict`): până
+la confirmare, doar pe mașina care a dat dovada, apoi pe toate. Se scrie separat de
+decizia benzii, care nu se schimbă, și se numără în `band.closed_by_verdict`.
 
 ---
 
@@ -554,7 +586,7 @@ nume. Numărătorul măsurat descrie procesul curent, așa că metrica se citeș
 
 ### Testele
 
-644 de teste:
+1894 de teste, dintre care unul se sare, după sistemul de operare:
 
 ```bash
 .venv/bin/python -m pytest app/tests -q
@@ -646,6 +678,12 @@ depindă de faptul că sursa de amenințări conține chiar mostrele corpusului.
 **Fiecare problemă devine întâi un issue**, care numește lanțul de eșec, nu
 simptomul. Urma scrisă a problemelor găsite face parte din valoarea lucrării.
 
+**Canalul T1 e probat cap la cap, local.** Serverul și agenții reali au rulat pe
+același calculator, fiecare în procesul lui, cu fișiere inofensive: verdict, confirmare
+și închiderea sosirilor următoare, un agent care trimite o dovadă falsă, depozitul de
+reputație căzut și revenit, opriri în mijlocul calculului și agenți care nu răspund,
+aceștia cu termene scurtate. Nu acoperă serverul pe Linux și rețeaua reală.
+
 **Verificare end-to-end pe laborator.** Serverul rulează ca serviciu systemd pe
 un VM, iar agentul pe cinci endpoint-uri Windows clonate, fiecare cu identitate
 proprie. Scenariile manuale acoperă chei greșite, identități împrumutate,
@@ -699,10 +737,12 @@ Partea de server a lucrării:
 
 ## Ce urmează
 
-**Treapta T1 și escaladarea reală.** Serverul cere vectorul T1 al unui fișier
-necunoscut în răspunsul la heartbeat, îl judecă și cere confirmarea altui agent.
-Lipsește proba cap-coadă.
-`collect_file_path` din directiva de heartbeat e un câmp nefolosit.
+**Treapta T3.** Motorul chemat de server pe fișierul întreg, pentru ce nu se decide la
+T1. Până atunci, un fișier sub prag la T1 rămâne nedecis. `collect_file_path`, din
+directiva de heartbeat, e un câmp nefolosit.
+
+**T1, măsurată pe parc.** Canalul e probat doar local. Lipsește o rulare pe mașinile
+virtuale, cu predicțiile scrise înainte.
 
 Oracolul e calculat: motorul din `app/analysis/` a rulat pe fișierul întreg,
 pentru fiecare conținut din corpus, după o pre-înregistrare publică
@@ -711,14 +751,10 @@ ele sunt în [oracol-1-rezultate.md](measurements/oracol-1-rezultate.md). Testul
 putere a arătat că T1 rămâne pe scară și T2 iese
 ([putere-1-rezultate.md](measurements/putere-1-rezultate.md)). Regulile YARA rămân
 pe server: o comparație a măsurat ce s-ar pierde dacă ar rula pe agent
-([yara-agent-1-rezultate.md](measurements/yara-agent-1-rezultate.md)). Rămâne
-treapta T3: motorul chemat de server pe fișierul întreg, pentru ce nu se decide
-la T1.
+([yara-agent-1-rezultate.md](measurements/yara-agent-1-rezultate.md)).
 
-**Mașina de stări pe amprentă.** Definită în `PROTOCOL.md` §5: stările unui
-conținut pe scară, memoria verdictelor, expirarea și plafonul de divulgare.
-Până atunci, noutatea benzii e „prima vedere a conținutului în parc", nu „prima
-apariție la această cale".
+**Noutatea la o cale.** Banda știe dacă parcul a mai văzut conținutul, nu și dacă el
+apare prima dată la calea aceea.
 
 **Direcția descendentă, măsurată doar în parte.** Contabilizarea de fir numără ce
 primește serverul. Din ce trimite se numără numai cererile de dovezi; blocurile
@@ -738,10 +774,10 @@ distinct de cel de operator și de cheile agenților (edr-server#9).
 **Revocare fără repornire.** O revocare rescrie fișierul, dar procesul care
 rulează ține cheile în memorie și nu îl recitește (edr-server#10).
 
-**Persistență reală, jumătatea rămasă.** Cheile, evenimentele și registrul
-rulărilor de măsurătoare sunt persistate, deci metrica nu e legată de pornirea
-curentă a procesului. `agents_store` a rămas o structură în memorie: o repornire
-golește inventarul, iar continuitatea se reconstruiește din heartbeat-uri.
+**Persistență reală, jumătatea rămasă.** Cheile, evenimentele, cererile de dovezi,
+verdictele și registrul rulărilor de măsurătoare sunt persistate, deci metrica nu e
+legată de pornirea curentă a procesului. `agents_store` a rămas o structură în memorie:
+o repornire golește inventarul, iar continuitatea se reconstruiește din heartbeat-uri.
 
 **TLS.** Terminarea TLS și emiterea certificatelor. Cheia de API circulă în
 clar, iar autentificarea apără împotriva unui client fără secret, nu împotriva
