@@ -37,15 +37,17 @@ EXPIRES_AFTER = timedelta(seconds=30 * HEARTBEAT_INTERVAL_SECONDS)
 # Singura treaptă pe care o cere contractul v13.
 _TIER = "T1"
 
+OK = "ok"
 REFUSED_POLICY = "refused_policy"
+REFUSED_UNKNOWN = "refused_unknown"
 
 # Rezultatele pe care le poate da agentul (contracts/PROTOCOL.md §6.3).
 AGENT_OUTCOMES = frozenset({
-    "ok",
+    OK,
     "content_gone",
     "content_changed",
     "content_unreadable",
-    "refused_unknown",
+    REFUSED_UNKNOWN,
     REFUSED_POLICY,
     "unsupported",
     "agent_error",

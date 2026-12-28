@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from app.routes import agents, events, heartbeat, metrics, runs
+from app.routes import agents, disclosures, events, heartbeat, metrics, runs
 from app.services import event_store, reputation_store
 from app.services.reputation_disposition import REPUTATION_UNAVAILABLE
 from app.validation_response import install_validation_response
@@ -151,6 +151,7 @@ install_validation_response(app)
 
 app.include_router(agents.router)
 app.include_router(events.router)
+app.include_router(disclosures.router)
 app.include_router(heartbeat.router)
 app.include_router(metrics.router)
 app.include_router(runs.router)

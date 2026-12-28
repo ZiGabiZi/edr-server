@@ -13,11 +13,12 @@ minte dacă analiza e deja în lucru și pe cine să întrebe (contracts/PROTOCO
 Starea `esuat` din contract nu apare în bază: eșecul unui agent și ce urmează după
 el se scriu în aceeași tranzacție.
 
-Ce nu face modulul: nu primește dovezi și nu dă verdicte. Ca la evidența cererilor,
-funcțiile primesc conexiunea din event_store.transaction().
+Ce nu face modulul: nu verifică dovezile și nu dă verdicte. Ca la evidența
+cererilor, funcțiile primesc conexiunea din event_store.transaction().
 """
 
 import sqlite3
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, List, Optional, Tuple
 
@@ -26,6 +27,7 @@ from app.services.disclosure_requests import Content, Request, stamp
 
 
 REQUESTED = "cerut_T1"
+EVIDENCE_RECEIVED = "notat_T1"
 UNDECIDED_TECHNICAL = "nedecis_tehnic"
 UNDECIDED_BY_POLICY = "nedecis_sub_politica"
 
@@ -35,6 +37,14 @@ REPORT_VALID_FOR = timedelta(days=7)
 # Spune despre un agent dacă e oprit. Vine din afară: registrul agenților trăiește
 # în memorie, nu în bază.
 IsOffline = Callable[[str], bool]
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """Vectorul T1 și versiunea extractorului care l-a calculat."""
+
+    vector: bytes
+    extractor_version: str
 
 
 def record_report(
@@ -85,7 +95,7 @@ def request_evidence(
     Raportarea trebuie să fie deja scrisă cu record_report.
     """
     state = state_of(connection, content)
-    if state == REQUESTED:
+    if state in (REQUESTED, EVIDENCE_RECEIVED):
         return
     # După un refuz, doar un agent încă neîntrebat redeschide analiza. Altfel, cel
     # care refuză ar fi întrebat din nou la fiecare salvare a fișierului.
@@ -95,6 +105,26 @@ def request_evidence(
         return
 
     _ask_next(connection, content, is_offline, now)
+
+
+def record_evidence(
+    connection: sqlite3.Connection,
+    request: Request,
+    evidence: Evidence,
+    run_id: str,
+    now: datetime,
+    answer_bytes: Optional[int] = None,
+) -> None:
+    """Încheie cererea cu dovada primită."""
+    ledger.close_request(
+        connection, request.request_id, ledger.OK, run_id, now, answer_bytes
+    )
+    connection.execute(
+        "INSERT INTO t1_evidence (request_id, vector, extractor_version)"
+        " VALUES (?, ?, ?)",
+        (request.request_id, evidence.vector, evidence.extractor_version),
+    )
+    _set_state(connection, request.content, EVIDENCE_RECEIVED, now)
 
 
 def fail_request(
@@ -162,6 +192,12 @@ def _ask_next(
     else:
         state = UNDECIDED_TECHNICAL
 
+    _set_state(connection, content, state, now)
+
+
+def _set_state(
+    connection: sqlite3.Connection, content: Content, state: str, now: datetime
+) -> None:
     connection.execute(
         """
         INSERT INTO content_states (sha256, extension_class, state, changed_at)

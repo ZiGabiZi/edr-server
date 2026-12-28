@@ -363,6 +363,19 @@ _SCHEMA = (
         PRIMARY KEY (sha256, extension_class, agent_id)
     ) WITHOUT ROWID
     """,
+    # Vectorii T1 primiți. Agentul, conținutul și momentul se citesc din cerere.
+    #
+    # Se păstrează octeții, nu vectorul decodat: din ei se poate recalcula verdictul
+    # cu alte reguli, iar doi agenți se compară octet cu octet.
+    """
+    CREATE TABLE IF NOT EXISTS t1_evidence (
+        request_id        TEXT NOT NULL PRIMARY KEY,
+        vector            BLOB NOT NULL,
+        extractor_version TEXT NOT NULL,
+
+        CHECK (length(vector) BETWEEN 1 AND 128)
+    )
+    """,
     # Starea fiecărui conținut trimis la analiză, una pentru tot parcul.
     # Vocabularul nu are CHECK din același motiv ca la cereri: crește cu treptele.
     """
