@@ -94,6 +94,14 @@ def _post_raw(client, body):
     )
 
 
+def _first_sent(minutes_ago):
+    moment = datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
+    with event_store.transaction() as connection:
+        connection.execute(
+            "UPDATE disclosure_requests SET first_sent_at = ?", (ledger.stamp(moment),)
+        )
+
+
 def _rows(query):
     with event_store.transaction() as connection:
         return connection.execute(query).fetchall()
@@ -310,16 +318,16 @@ def test_a_repeated_answer_is_recognized_and_changes_nothing(park, request_id, f
 
 @pytest.mark.parametrize("answer", [{}, {"outcome": "inventat"}])
 def test_a_request_that_is_not_open_for_the_agent_always_looks_the_same(
-    park, request_id, answer
+    park, request_id, monkeypatch, answer
 ):
     """Un cod diferit i-ar spune unui agent ce cereri au ceilalți."""
+    long_ago = datetime.now(timezone.utc) - timedelta(hours=1)
+    monkeypatch.setattr(agent_service, "_started_at", long_ago)
     foreign = park.post(
         "/api/disclosures", json=_answer(request_id, agent_id="agent-2", **answer)
     )
     unknown = park.post("/api/disclosures", json=_answer("necunoscut", **answer))
-    sent_at = ledger.stamp(datetime.now(timezone.utc) - timedelta(minutes=5))
-    with event_store.transaction() as connection:
-        connection.execute("UPDATE disclosure_requests SET first_sent_at = ?", (sent_at,))
+    _first_sent(minutes_ago=5)
     late = park.post("/api/disclosures", json=_answer(request_id, **answer))
 
     assert [r.status_code for r in (foreign, unknown, late)] == [410] * 3
@@ -346,8 +354,10 @@ def test_only_the_agent_itself_can_answer(park, request_id):
 
 
 def test_after_a_server_restart_the_answer_waits_for_the_registration(
-    park, request_id
+    park, request_id, monkeypatch
 ):
+    _first_sent(minutes_ago=10)
+    monkeypatch.setattr(agent_service, "_started_at", datetime.now(timezone.utc))
     agent_service.agents_store.clear()
     assert park.post("/api/disclosures", json=_answer(request_id)).status_code == 404
     assert _asked() == ["agent-1"]

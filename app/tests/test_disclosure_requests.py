@@ -18,6 +18,7 @@ from typing import Optional
 
 import pytest
 
+import app.services.agent_service as agent_service
 import app.services.disclosure_requests as ledger
 import app.services.event_store as event_store
 from app.services.disclosure_requests import (
@@ -41,6 +42,11 @@ CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "wire-contract.js
 @pytest.fixture(autouse=True)
 def empty_store():
     event_store.reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def server_running_for_an_hour(monkeypatch):
+    monkeypatch.setattr(agent_service, "_started_at", NOW - timedelta(hours=1))
 
 
 @pytest.fixture
@@ -386,14 +392,81 @@ def test_a_failed_transaction_leaves_nothing_behind(error):
     assert _try_open(_content("a")) is not None
 
 
-def test_the_requests_and_their_time_survive_a_restart(store_on_disk):
+# ── Repornirea serverului ────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def restart(store_on_disk, monkeypatch):
+    """Baza rămâne pe disc, iar serverul pornește la momentul dat."""
+
+    def start_again(moment):
+        event_store.close()
+        monkeypatch.setattr(agent_service, "_started_at", moment)
+
+    return start_again
+
+
+def test_the_requests_survive_a_restart(restart):
     sent = _open(_content("a"))
     _heartbeat()
     waiting = _open(_content("b"))
 
-    event_store.close()
+    restart(NOW + TICK)
 
     assert _try_open(_content("a"), "agent-2") is None
-    assert _answered_by(sent.request_id) == sent
-    assert _expire(NOW + FIVE_MINUTES) == [sent]
-    assert _heartbeat(now=NOW + FIVE_MINUTES) == [waiting]
+    assert _heartbeat(now=NOW + TICK) == [sent, waiting]
+
+
+@pytest.mark.parametrize("stopped", [1, 5, 10, 3 * 24 * 60])
+def test_after_a_restart_the_agent_has_the_whole_time_again(restart, stopped):
+    """Cât serverul a fost oprit, agentul nu avea cui să răspundă."""
+    request = _open(_content("a"))
+    _heartbeat()
+    start = NOW + timedelta(minutes=stopped)
+    end = start + FIVE_MINUTES
+
+    restart(start)
+
+    assert _heartbeat(now=start) == [request]
+    assert _expire(end - TICK) == []
+    assert _answered_by(request.request_id, now=end - TICK) == request
+
+    assert _heartbeat(now=end) == []
+    with pytest.raises(RequestGone):
+        _answered_by(request.request_id, now=end)
+    assert _expire(end) == [request]
+
+
+def test_a_request_sent_after_the_restart_has_its_own_time(restart):
+    before = _open(_content("a"))
+    _heartbeat()
+    start = NOW + timedelta(minutes=10)
+    restart(start)
+    after = _open(_content("b"), now=start)
+    sent_at = start + timedelta(minutes=1)
+    _heartbeat(now=sent_at)
+
+    assert _expire(start + FIVE_MINUTES) == [before]
+    assert _expire(sent_at + FIVE_MINUTES - TICK) == []
+    assert _expire(sent_at + FIVE_MINUTES) == [after]
+
+
+def test_the_requests_sent_before_a_restart_keep_their_places(restart):
+    requests = [_open(_content(n)) for n in range(9)]
+    _heartbeat()
+    start = NOW + timedelta(minutes=10)
+    restart(start)
+
+    assert _heartbeat(now=start) == requests[:8]
+
+
+def test_a_restart_does_not_reopen_an_expired_request(restart):
+    request = _open(_content("a"))
+    _heartbeat()
+    assert _expire(NOW + FIVE_MINUTES) == [request]
+    start = NOW + timedelta(minutes=10)
+    restart(start)
+
+    assert _heartbeat(now=start) == []
+    with pytest.raises(RequestGone):
+        _answered_by(request.request_id, now=start)

@@ -110,8 +110,10 @@ class Park:
 
 
 @pytest.fixture
-def park():
+def park(monkeypatch):
+    """Serverul e pornit de mai mult decât ține orice termen din teste."""
     event_store.reset_for_tests()
+    monkeypatch.setattr(agent_service, "_started_at", NOW - WEEK)
     return Park()
 
 
@@ -684,6 +686,25 @@ def test_after_a_restart_the_silence_starts_with_the_server(registry, monkeypatc
     for agent_id in ("necunoscut", "agent-1"):
         assert not agent_service.is_offline(agent_id, NOW + 89 * SECOND)
         assert agent_service.is_offline(agent_id, NOW + 90 * SECOND)
+
+
+def test_a_long_stop_of_the_server_does_not_cost_the_agent_its_request(
+    park, registry, monkeypatch
+):
+    """După repornire registrul e gol, iar cererea a plecat acum 10 minute."""
+    monkeypatch.setattr(
+        park, "_is_offline", lambda agent_id: agent_service.is_offline(agent_id, park.now)
+    )
+    registry["agent-1"] = {"last_seen": NOW.isoformat()}
+    park.reported("agent-1")
+    (request,) = park.heartbeat("agent-1")
+
+    registry.clear()
+    park.now += 10 * MINUTE
+    monkeypatch.setattr(agent_service, "_started_at", park.now)
+
+    assert park.heartbeat("agent-1") == [request]
+    assert park.outcomes() == []
 
 
 @pytest.mark.parametrize("last_seen", [None, "", "ieri", 7])

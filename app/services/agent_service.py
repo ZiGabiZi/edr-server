@@ -434,6 +434,10 @@ def _derive_status(agent: Dict[str, Any]) -> str:
     return "offline"
 
 
+def server_started_at() -> datetime:
+    return _started_at
+
+
 def is_offline(agent_id: str, now: datetime) -> bool:
     """
     Agentul tace de cel puțin OFFLINE_AFTER_S.

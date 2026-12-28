@@ -11,7 +11,8 @@ Regulile (contracts/PROTOCOL.md §5.4, §5.6 și §6.4):
     - un conținut are cel mult o cerere deschisă, în tot parcul. O impune baza;
     - un agent are cel mult 8 cereri trimise și neîncheiate. Restul așteaptă;
     - o cerere expiră la 5 minute de la prima trimitere, nu de la deschidere:
-      așteptarea de pe server nu e vina agentului.
+      așteptarea de pe server nu e vina agentului. O repornire a serverului îi dă
+      din nou termenul întreg.
 
 Ce nu face modulul: nu alege agentul, nu judecă dovada și nu ține starea
 conținutului. De aceea funcțiile primesc conexiunea din event_store.transaction():
@@ -25,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Sequence, Tuple
 from uuid import uuid4
 
-from app.services.agent_service import HEARTBEAT_INTERVAL_SECONDS
+from app.services.agent_service import HEARTBEAT_INTERVAL_SECONDS, server_started_at
 from app.services.event_store import EventStoreError
 
 
@@ -367,5 +368,11 @@ def stamp(moment: datetime) -> str:
 
 
 def _oldest_valid(now: datetime) -> str:
-    """O cerere trimisă atunci sau mai devreme a expirat."""
-    return stamp(now - EXPIRES_AFTER)
+    """
+    O cerere trimisă atunci sau mai devreme a expirat.
+
+    În primele 5 minute de la pornirea serverului nu expiră nimic: cât a fost oprit,
+    agentul nu avea cui să răspundă. Textul gol e înaintea oricărui moment.
+    """
+    oldest = stamp(now - EXPIRES_AFTER)
+    return oldest if oldest >= stamp(server_started_at()) else ""
