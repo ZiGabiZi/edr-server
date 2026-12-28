@@ -237,8 +237,10 @@ GET /api/metrics/disclosure
 
 **Numărătorul e măsurat, nu estimat.** Agentul declară în antete câți octeți a
 pus pe fir, serverul numără ce a primit, iar raportul folosește octeții numărați
-de server (`numerator_source: measured`). Când măsurătoarea lipsește sau descrie
-alt experiment, cifra revine la estimare și spune asta. **Numitorul** e
+de server (`numerator_source: measured`). Intră aici evenimentele și răspunsurile
+la cererile de dovezi, cu sau fără vector; ale doua se văd și separat, la
+`progressive.evidence_bytes`. Când măsurătoarea lipsește sau descrie alt
+experiment, cifra revine la estimare și spune asta. **Numitorul** e
 `conținut + plic`: `file_size` e obligatoriu prin contract la orice eveniment cu
 amprentă validă, iar plicul e corpul cererii care a adus evenimentul, măsurat
 cu aceeași riglă ca numărătorul (edr-server#14). `always_upload.concentration`
@@ -680,8 +682,8 @@ Partea de server a lucrării:
 ## Ce urmează
 
 **Treapta T1 și escaladarea reală.** Serverul cere vectorul T1 al unui fișier
-necunoscut în răspunsul la heartbeat și îl judecă. Lipsesc contabilitatea
-octeților T1, confirmarea de la al doilea agent și proba cap-coadă.
+necunoscut în răspunsul la heartbeat și îl judecă. Lipsesc numărarea cererilor pe
+rezultat, confirmarea de la al doilea agent și proba cap-coadă.
 `collect_file_path` din directiva de heartbeat e un câmp nefolosit.
 
 Oracolul e calculat: motorul din `app/analysis/` a rulat pe fișierul întreg,

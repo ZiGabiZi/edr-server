@@ -3,7 +3,12 @@ from typing import Optional
 from fastapi import APIRouter, Query
 
 from app.routes.scope import RunScope, RunScopeDependency
-from app.services import event_service, event_store, wire_accounting
+from app.services import (
+    disclosure_requests,
+    event_service,
+    event_store,
+    wire_accounting,
+)
 from app.services.disclosure_metrics import compute_disclosure_metrics
 from app.services.band_metrics import compute_band_metrics
 from app.services.prevalence_metrics import compute_prevalence_metrics
@@ -21,8 +26,8 @@ router = APIRouter(
 #
 # `wire_accounting` numără octeți de la pornirea procesului încoace și nu știe
 # nimic despre rulări: middleware-ul cântărește corpuri, nu experimente. Cifra
-# lui descrie deci o singură rulare doar dacă procesul n-a primit evenimente în
-# nicio alta.
+# lui descrie deci o singură rulare doar dacă procesul n-a primit evenimente sau
+# dovezi în nicio alta.
 #
 # Cazul tipic al unei măsurători adevărate îndeplinește condiția fără efort:
 # pornești serverul, numești rularea, apoi trimiți corpusul — rularea generată
@@ -37,8 +42,8 @@ router = APIRouter(
 MEASUREMENT_APPLIES = "numaratorul masurat descrie chiar aceasta rulare"
 
 MEASUREMENT_OTHER_RUNS = (
-    "procesul a primit evenimente si in alte rulari, deci octetii masurati de "
-    "el nu descriu doar rularea ceruta; numaratorul revine la estimare"
+    "procesul a primit evenimente sau dovezi si in alte rulari, deci octetii "
+    "masurati de el nu descriu doar rularea ceruta; numaratorul revine la estimare"
 )
 
 MEASUREMENT_PAST_RUN = (
@@ -126,13 +131,22 @@ def disclosure_metrics(
         else event_service.get_all_events(scope.run_id)
     )
 
+    # Partea dovezilor când numărătorul e estimat. Citită înaintea canalelor: un
+    # răspuns se numără pe fir înainte să ajungă în bază, deci unul găsit aici e
+    # sigur și acolo.
+    with event_store.transaction() as connection:
+        stored_evidence_bytes = disclosure_requests.stored_answer_bytes(
+            connection, None if scope.covers_all_runs else scope.run_id, agent_id
+        )
+
     # Măsurătoarea pe canale, luată ÎNAINTE de calcul: numărătorul afirmației
-    # centrale e canalul de evenimente și doar el. Controlul e prag separat
-    # (METRICS.md §1.4), înrolarea e proporțională cu repornirile, iar `other`
-    # e plasa pentru rute care n-au fost clasificate — niciunul n-are ce căuta
-    # în cifra publicată ca divulgare.
+    # centrale sunt evenimentele și dovezile, și doar ele. Controlul e prag
+    # separat (METRICS.md §1.4), înrolarea e proporțională cu repornirile, iar
+    # `other` e plasa pentru rute care n-au fost clasificate — niciunul n-are ce
+    # căuta în cifra publicată ca divulgare.
     measured = wire_accounting.measured_by_channel(agent_id=agent_id)
     measured_events = measured[wire_accounting.CHANNEL_EVENTS]
+    measured_evidence = measured[wire_accounting.CHANNEL_EVIDENCE]
 
     # ...dar numai dacă octeții aceia descriu chiar rularea cerută. Altfel se
     # raportează mai jos ca diagnostic al procesului, fără să intre în cifră.
@@ -157,6 +171,8 @@ def disclosure_metrics(
         measured_channel_bytes=measured_events["bytes"] if applies else None,
         measured_channel_messages=measured_events["messages"] if applies else None,
         measured_envelope_bytes=envelopes,
+        measured_evidence_bytes=measured_evidence["bytes"] if applies else 0,
+        stored_evidence_bytes=stored_evidence_bytes,
     )
 
     # Canalele întregi, alături de numărător. Podeaua din §1.4 nu se mai
@@ -168,8 +184,8 @@ def disclosure_metrics(
         "attribution": verdict,
         "note": (
             "Octetii de corp masurati de server, despartiti dupa calea cererii. "
-            "Numai canalul events intra in numaratorul divulgarii, si numai cand "
-            "applies_to_numerator e adevarat; control e pragul din §1.4, "
+            "Numai canalele events si evidence intra in numaratorul divulgarii, si "
+            "numai cand applies_to_numerator e adevarat; control e pragul din §1.4, "
             "enrollment creste cu repornirile, iar other aduna rutele "
             "neclasificate, ca o ruta noua sa nu creasca tacut cifra afirmatiei "
             "principale. Cifrele de aici descriu PROCESUL de la pornire incoace, "

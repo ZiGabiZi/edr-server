@@ -225,6 +225,30 @@ def test_the_next_requests_are_known_without_being_sent():
     assert _leaving_next(now=NOW + FIVE_MINUTES) == requests[8:]
 
 
+def test_the_stored_answers_are_added_up_by_run_and_agent():
+    def total(run_id=None, agent_id=None):
+        with event_store.transaction() as connection:
+            return ledger.stored_answer_bytes(connection, run_id, agent_id)
+
+    assert total() == 0
+
+    first, second, unsized = (_open(_content(n)) for n in range(3))
+    other = _open(_content(3), "agent-2")
+    _open(_content(4))
+    _heartbeat()
+    _heartbeat("agent-2")
+    _close(first, answer_bytes=400)
+    _close(second, answer_bytes=30)
+    _close(unsized)
+    with event_store.transaction() as connection:
+        ledger.close_request(connection, other.request_id, "ok", "rulare-2", NOW, 5)
+
+    assert total() == 435
+    assert total("rulare-1") == 430
+    assert total(agent_id="agent-2") == total("rulare-2", "agent-2") == 5
+    assert total("rulare-1", "agent-2") == total("alta") == 0
+
+
 def test_a_lower_limit_does_not_let_the_waiting_ones_out(monkeypatch):
     """Cu mai multe trimise decât limita, locul rămas ar ieși negativ."""
     requests = [_open(_content(n)) for n in range(10)]

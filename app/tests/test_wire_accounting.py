@@ -20,6 +20,7 @@ de test, nu de felul în care serializează httpx în versiunea instalată.
 """
 
 import json
+import re
 from typing import cast
 
 import pytest
@@ -27,6 +28,7 @@ from starlette.datastructures import Headers
 from starlette.requests import Request
 
 from app.services import auth_service, wire_accounting
+from app.tests.test_wire_contract import require_peer_repo
 from app.wire_middleware import (
     WIRE_ATTEMPTED_HEADER,
     WIRE_DELIVERED_HEADER,
@@ -520,6 +522,21 @@ class TestChannels:
         assert other[wire_accounting.CHANNEL_EVENTS]["bytes"] == 0
 
 
+def test_the_agent_counts_on_the_same_channels():
+    """
+    Un canal știut doar de agent ar ajunge aici la `other`, deci în afara cifrei.
+    `other` e doar al serverului: agentul își știe canalele.
+    """
+    ledger = require_peer_repo("potrivirea canalelor de fir") / "services/wire_ledger.py"
+    agent_channels = re.findall(
+        r'^CHANNEL_\w+ = "(\w+)"', ledger.read_text(encoding="utf-8"), re.MULTILINE
+    )
+
+    assert sorted([*agent_channels, wire_accounting.CHANNEL_OTHER]) == sorted(
+        wire_accounting.CHANNELS
+    )
+
+
 class TestChannelForPath:
     @pytest.mark.parametrize(
         "path,expected",
@@ -529,6 +546,8 @@ class TestChannelForPath:
             ("/api/agents/register", wire_accounting.CHANNEL_ENROLLMENT),
             ("/api/agents/agent-1/heartbeat", wire_accounting.CHANNEL_CONTROL),
             ("/api/agents/agent%2F1/heartbeat", wire_accounting.CHANNEL_CONTROL),
+            ("/api/disclosures", wire_accounting.CHANNEL_EVIDENCE),
+            ("/api/disclosures/", wire_accounting.CHANNEL_EVIDENCE),
         ],
     )
     def test_known_paths_map_to_their_channel(self, path, expected):
@@ -536,7 +555,15 @@ class TestChannelForPath:
 
     @pytest.mark.parametrize(
         "path",
-        ["/api/agents", "/api/agents/agent-1", "/api/rute/noua", "/", "/api/events/2"],
+        [
+            "/api/agents",
+            "/api/agents/agent-1",
+            "/api/rute/noua",
+            "/",
+            "/api/events/2",
+            "/api/disclosures/2",
+            "/api/disclosures-noi",
+        ],
     )
     def test_anything_else_lands_in_other_not_in_events(self, path):
         # O ruta noua adaugata maine n-are voie sa creasca tacut numaratorul

@@ -39,7 +39,7 @@ from pdp import extension_from_path
 #     purta autoritatea unei măsurători.
 #
 #     Măsurătoarea descrie o singură rulare doar dacă procesul n-a primit
-#     evenimente în nicio alta. Tipic la o măsurătoare adevărată: pornești
+#     evenimente sau dovezi în nicio alta. Tipic la o măsurătoare adevărată: pornești
 #     serverul, numești rularea, apoi trimiți corpusul — rularea generată de la
 #     pornire rămâne goală și nu strică nimic.
 #
@@ -59,8 +59,14 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def note_run_observed(run_id: str) -> None:
+    """Procesul a primit, în rularea aceasta, octeți care intră în divulgare."""
+    with _runs_observed_lock:
+        _runs_observed.add(run_id)
+
+
 def runs_observed_this_process() -> Set[str]:
-    """Rulările în care acest proces a primit cel puțin un eveniment."""
+    """Rulările în care acest proces a primit cel puțin un eveniment sau o dovadă."""
     with _runs_observed_lock:
         return set(_runs_observed)
 
@@ -161,8 +167,7 @@ def create_event(event: EventCreateRequest, body_bytes: Optional[int] = None) ->
     # Rularea evenimentului STOCAT, nu cea curentă: la o retransmisie, cele două
     # diferă, iar cea care contează pentru atribuirea măsurătorii e rularea în
     # care octeții au fost efectiv numărați prima dată.
-    with _runs_observed_lock:
-        _runs_observed.add(stored["run_id"])
+    note_run_observed(stored["run_id"])
 
     return stored
 

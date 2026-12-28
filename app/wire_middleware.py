@@ -69,6 +69,7 @@ WIRE_INSTANCE_HEADER = "X-Agent-Instance-Id"
 _HEARTBEAT_PATH = re.compile(r"^/api/agents/[^/]+/heartbeat/?$")
 _EVENTS_PATH = "/api/events"
 _REGISTER_PATH = "/api/agents/register"
+_DISCLOSURES_PATH = "/api/disclosures"
 
 
 def channel_for_path(path: str) -> str:
@@ -93,6 +94,9 @@ def channel_for_path(path: str) -> str:
     if path.rstrip("/") == _REGISTER_PATH:
         return wire_accounting.CHANNEL_ENROLLMENT
 
+    if path.rstrip("/") == _DISCLOSURES_PATH:
+        return wire_accounting.CHANNEL_EVIDENCE
+
     if _HEARTBEAT_PATH.match(path):
         return wire_accounting.CHANNEL_CONTROL
 
@@ -103,10 +107,11 @@ def declared_body_bytes(request: Request) -> int | None:
     """
     Dimensiunea corpului declarată de client, sau None dacă nu o declară.
 
-    Publică pentru că o citesc două locuri: middleware-ul, pentru numărătorul
-    măsurat, și ruta de evenimente, pentru plicul per eveniment din numitor
-    (edr-server#14). Aceeași funcție în ambele, ca cele două cifre să nu poată
-    diverge prin felul în care interpretează antetul.
+    Publică pentru că o citesc trei locuri: middleware-ul, pentru numărătorul
+    măsurat, ruta de evenimente, pentru plicul per eveniment din numitor
+    (edr-server#14), și ruta de dovezi, pentru mărimea fiecărui răspuns. Aceeași
+    funcție în toate, ca cifrele să nu poată diverge prin felul în care
+    interpretează antetul.
     """
     raw = request.headers.get("content-length")
 

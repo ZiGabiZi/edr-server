@@ -316,6 +316,27 @@ def closed_requests(
     return [(_request(columns), outcome) for *columns, outcome in rows]
 
 
+def stored_answer_bytes(
+    connection: sqlite3.Connection,
+    run_id: Optional[str] = None,
+    agent_id: Optional[str] = None,
+) -> int:
+    """
+    Octeții răspunsurilor păstrate, dintr-o rulare și de la un agent sau de la toți.
+
+    Un răspuns respins cu 409 sau 410 nu e aici: nu a încheiat nicio cerere.
+    """
+    (total,) = connection.execute(
+        """
+        SELECT COALESCE(SUM(answer_bytes), 0) FROM disclosure_requests
+        WHERE (:run_id IS NULL OR closed_run_id = :run_id)
+          AND (:agent_id IS NULL OR agent_id = :agent_id)
+        """,
+        {"run_id": run_id, "agent_id": agent_id},
+    ).fetchone()
+    return total
+
+
 _COLUMNS = (
     "request_id, sha256, extension_class, tier, agent_id, client_event_id, confirmation"
 )

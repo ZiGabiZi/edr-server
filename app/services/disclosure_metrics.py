@@ -20,7 +20,7 @@ De ce trăiește aici și nu se calculează retroactiv:
     s-a schimbat". Invarianta a fost impusă din v3; funcția asta e primul loc
     care o și folosește.
 
-Cele două costuri, ținute separat deliberat:
+Cele trei costuri, ținute separat deliberat:
     - CONȚINUT divulgat: octeți de fișier care au părăsit endpoint-ul, însumați
       din blocul `disclosure` al evenimentelor. La T0 și T1 suma e zero — dar
       prin invarianta de schemă (app/schemas/event.py::EventDisclosure) și prin
@@ -35,6 +35,9 @@ Cele două costuri, ținute separat deliberat:
       fie ascunse: canalul de evenimente circulă la FIECARE fișier atins, nu
       doar la cele escaladate. O metrică ce ar raporta doar „zero conținut" ar
       fi adevărată și înșelătoare în același timp.
+    - DOVEZI: octeții răspunsurilor la cererile serverului, și ai celor fără
+      vector. Nu sunt conținut, dar au plecat de pe endpoint, iar fără ei treapta
+      T1 ar părea gratuită.
 
 Numitorul include plicul (contracts/METRICS.md §2):
     Un sistem always-upload nu trimite fișiere goale: trimite fișierul PLUS
@@ -141,6 +144,8 @@ def compute_disclosure_metrics(
     measured_channel_bytes: Optional[int] = None,
     measured_channel_messages: Optional[int] = None,
     measured_envelope_bytes: Optional[Mapping[int, int]] = None,
+    measured_evidence_bytes: int = 0,
+    stored_evidence_bytes: int = 0,
 ) -> Dict[str, Any]:
     """
     Calculează metrica peste evenimentele date, opțional pentru un singur agent.
@@ -149,6 +154,10 @@ def compute_disclosure_metrics(
     octeți de corp`, consemnat de server la primire. Se folosește NUMAI când
     numărătorul e măsurat: rigla numitorului urmează numărătorul, nu datele
     care se întâmplă să fie la îndemână (edr-server#14).
+
+    `measured_evidence_bytes` sunt octeții răspunsurilor la cererile de dovezi,
+    numărați pe fir, iar `stored_evidence_bytes` cei păstrați în bază. Intră în
+    numărător lângă evenimente: fără ei, treapta T1 ar părea gratuită.
 
     Returnează un dicționar cu următoarele secțiuni:
         scope          — agentul pentru care s-a calculat, sau toți
@@ -219,7 +228,12 @@ def compute_disclosure_metrics(
     # Rigla se alege o singură dată, înaintea numitorului, din același test ca
     # numărătorul de mai jos. Două decizii separate s-ar putea despărți — exact
     # cum s-au despărțit numărătorul și numitorul între 0465c4b și c3f6c6d.
-    numerator_is_measured = bool(measured_channel_bytes)
+    #
+    # Zero măsurat nu e o măsurătoare nici la dovezi: lângă răspunsuri păstrate în
+    # bază, înseamnă că ele au venit fără încarnare, deci pe fir n-au fost atribuite.
+    numerator_is_measured = bool(measured_channel_bytes) and (
+        measured_evidence_bytes > 0 or stored_evidence_bytes == 0
+    )
     wire_envelopes = measured_envelope_bytes or {}
 
     hashed: List[Dict[str, Any]] = []
@@ -308,11 +322,19 @@ def compute_disclosure_metrics(
     #     minciună posibilă despre un sistem de confidențialitate. Zero se
     #     tratează deci ca absență de măsurătoare, iar cifra publicată revine la
     #     estimare, declarată ca atare.
+    #
+    # Dovezile nu se estimează niciodată: și partea din bază e corpul cererii, dar
+    # fără retransmisii și fără răspunsurile refuzate.
+    measured_total = (measured_channel_bytes or 0) + measured_evidence_bytes
+    estimated_total = estimated_sent + stored_evidence_bytes
+
     if numerator_is_measured:
-        total_sent = measured_channel_bytes
+        total_sent = measured_total
+        evidence_bytes = measured_evidence_bytes
         numerator_source = "measured"
     else:
-        total_sent = estimated_sent
+        total_sent = estimated_total
+        evidence_bytes = stored_evidence_bytes
         numerator_source = "estimated"
 
     return {
@@ -344,10 +366,16 @@ def compute_disclosure_metrics(
             "total_bytes": total_sent,
             "content_bytes": disclosed_content_bytes,
             "metadata_bytes": metadata_bytes,
-            "measured_bytes": measured_channel_bytes,
-            "estimated_bytes": estimated_sent,
+            # Cât din total sunt răspunsurile la cererile de dovezi.
+            "evidence_bytes": evidence_bytes,
+            "measured_bytes": (
+                measured_total if measured_channel_bytes is not None else None
+            ),
+            "estimated_bytes": estimated_total,
             "events_counted": len(file_events),
         },
+        # Numai canalul de evenimente: estimatorul reconstruiește evenimente, nu
+        # dovezi (METRICS.md §7.5).
         "calibration": {
             "estimated_bytes": estimated_sent,
             "measured_bytes": measured_channel_bytes,

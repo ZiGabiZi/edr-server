@@ -6,7 +6,7 @@ METRICS.md §7 începe cu o cerință: numărătorul trebuie să fie **măsurat,
 estimat**. Până aici totul a fost pregătire — serializare explicită, registru pe
 agent, anteturi, contabilizare pe server, reconciliere. Pasul acesta e cel care
 o îndeplinește: cifra publicată în `progressive.total_bytes` vine din octeții pe
-care serverul i-a numărat pe canalul de evenimente.
+care serverul i-a numărat pe canalul de evenimente și pe cel de dovezi.
 
 Trei lucruri se apără aici, în ordinea în care ar face cifra să mintă:
 
@@ -108,6 +108,59 @@ class TestTheNumeratorBecomesMeasured:
         assert metrics["progressive"]["content_bytes"] == 900
 
 
+class TestTheEvidenceIsPartOfTheNumerator:
+    """Fără octeții răspunsurilor, treapta T1 ar părea gratuită."""
+
+    def test_measured_evidence_adds_to_measured_events(self):
+        progressive = compute_disclosure_metrics(
+            [_event()],
+            measured_channel_bytes=5_000,
+            measured_evidence_bytes=700,
+            stored_evidence_bytes=300,
+        )["progressive"]
+
+        assert progressive["numerator_source"] == "measured"
+        assert progressive["total_bytes"] == progressive["measured_bytes"] == 5_700
+        assert progressive["evidence_bytes"] == 700
+
+    def test_an_estimate_takes_the_evidence_from_the_store(self):
+        events_only = compute_disclosure_metrics([_event()])["progressive"]
+        progressive = compute_disclosure_metrics([_event()], stored_evidence_bytes=300)[
+            "progressive"
+        ]
+
+        assert progressive["numerator_source"] == "estimated"
+        assert progressive["total_bytes"] == events_only["total_bytes"] + 300
+        assert progressive["estimated_bytes"] == progressive["total_bytes"]
+        assert progressive["evidence_bytes"] == 300
+        assert progressive["measured_bytes"] is None
+
+    @pytest.mark.parametrize("events, evidence", [(5_000, 0), (0, 700)])
+    def test_a_channel_with_zero_bytes_is_not_a_measurement(self, events, evidence):
+        """Celălalt canal singur ar publica o parte drept întreg."""
+        progressive = compute_disclosure_metrics(
+            [_event()],
+            measured_channel_bytes=events,
+            measured_evidence_bytes=evidence,
+            stored_evidence_bytes=300,
+        )["progressive"]
+
+        assert progressive["numerator_source"] == "estimated"
+        assert progressive["total_bytes"] == progressive["metadata_bytes"] + 300
+
+    def test_the_calibration_ignores_the_evidence(self):
+        """Estimatorul reconstruiește evenimente, deci doar cu ele se compară."""
+        without = compute_disclosure_metrics([_event()], measured_channel_bytes=5_000)
+        with_evidence = compute_disclosure_metrics(
+            [_event()],
+            measured_channel_bytes=5_000,
+            measured_evidence_bytes=700,
+            stored_evidence_bytes=300,
+        )
+
+        assert with_evidence["calibration"] == without["calibration"]
+
+
 class TestCalibration:
     def test_the_factor_is_measured_over_estimated(self):
         # Factorul se publica la sase zecimale; patru cifre semnificative au doar
@@ -191,7 +244,7 @@ class TestThroughTheRoute:
         assert body["progressive"]["numerator_source"] == "measured"
         assert body["progressive"]["total_bytes"] == sent
 
-    def test_the_measured_numerator_is_the_events_channel_alone(
+    def test_heartbeats_stay_out_of_the_measured_numerator(
         self, client, registered_agent_id
     ):
         # par. 1.4: heartbeat-urile sunt prag separat, nu divulgare. Daca ar

@@ -75,9 +75,18 @@ UNATTRIBUTABLE_REASONS = (
 CHANNEL_EVENTS = "events"
 CHANNEL_CONTROL = "control"
 CHANNEL_ENROLLMENT = "enrollment"
+# Răspunsurile la cererile de dovezi, cu sau fără vector. Sunt divulgare, ca
+# evenimentele, dar au linia lor, ca să se vadă cât costă (PROTOCOL.md §6.8).
+CHANNEL_EVIDENCE = "evidence"
 CHANNEL_OTHER = "other"
 
-CHANNELS = (CHANNEL_EVENTS, CHANNEL_CONTROL, CHANNEL_ENROLLMENT, CHANNEL_OTHER)
+CHANNELS = (
+    CHANNEL_EVENTS,
+    CHANNEL_CONTROL,
+    CHANNEL_ENROLLMENT,
+    CHANNEL_EVIDENCE,
+    CHANNEL_OTHER,
+)
 
 
 @dataclass(frozen=True)
@@ -638,9 +647,9 @@ def measured_by_channel(agent_id: Optional[str] = None) -> Dict[str, Dict[str, i
     Octeții măsurați, adunați pe canale peste toate încarnările.
 
     E cifra pe care o cere METRICS.md §7: numărătorul afirmației centrale,
-    **măsurat** — dar numai canalul de evenimente. Controlul se raportează
-    alături, ca prag (§1.4), iar înrolarea separat, pentru că e proporțională cu
-    numărul de reporniri, nu cu fișierele.
+    **măsurat** — dar numai evenimentele și dovezile (§7.5). Controlul se
+    raportează alături, ca prag (§1.4), iar înrolarea separat, pentru că e
+    proporțională cu numărul de reporniri, nu cu fișierele.
 
     Adună peste încarnări, nu peste agenți: un agent care a repornit de zece ori
     a divulgat suma celor zece încarnări, iar cifra pe care o publicăm e cât a
