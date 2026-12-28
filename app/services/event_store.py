@@ -264,8 +264,8 @@ _SCHEMA = (
     # De ce un tabel și nu un bloc în payload: evenimentul stocat se întoarce în
     # răspunsul rutei, care e contract (`event_create_response.event`). Un bloc
     # `band` acolo ar urca pe fir și ar cere o versiune nouă de contract, deși
-    # forma deciziei pe fir e `next_action`, care rămâne "none". Același
-    # precedent ca `event_wire`: ajunge în depozit, nu în răspuns.
+    # agentul are nevoie doar de `next_action`. Același precedent ca `event_wire`:
+    # ajunge în depozit, nu în răspuns.
     #
     # `prior_sighting` stă aici și nu în blocul `prevalence` din același motiv:
     # blocul acela e pe fir (v9). E intrarea benzii, nu dovadă pentru agent.

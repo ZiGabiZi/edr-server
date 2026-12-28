@@ -77,6 +77,11 @@ def _heartbeat(agent_id="agent-1", now=NOW):
         return ledger.requests_to_send(connection, agent_id, now)
 
 
+def _leaving_next(agent_id="agent-1", now=NOW):
+    with event_store.transaction() as connection:
+        return ledger.leaving_next(connection, agent_id, now)
+
+
 def _answered_by(request_id, agent_id="agent-1", now=NOW):
     with event_store.transaction() as connection:
         return ledger.request_answered_by(connection, request_id, agent_id, now)
@@ -205,6 +210,19 @@ def test_the_limit_is_for_each_agent():
     assert len(_heartbeat("agent-1")) == 8
     assert _heartbeat("agent-2") == [other]
     assert _heartbeat("agent-3") == []
+
+
+def test_the_next_requests_are_known_without_being_sent():
+    requests = [_open(_content(n)) for n in range(10)]
+
+    assert _leaving_next() == requests[:8]
+    assert _leaving_next("agent-2") == []
+    assert _heartbeat() == requests[:8]
+    assert _leaving_next() == []
+
+    _close(requests[0])
+    assert _leaving_next() == requests[8:9]
+    assert _leaving_next(now=NOW + FIVE_MINUTES) == requests[8:]
 
 
 def test_a_lower_limit_does_not_let_the_waiting_ones_out(monkeypatch):

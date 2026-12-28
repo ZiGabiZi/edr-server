@@ -11,6 +11,7 @@ from app.services.event_service import (
     without_operator_only_events,
 )
 from app.services.agent_service import agent_exists
+from app.services.disclosure_delivery import next_action_after_event
 
 
 router = APIRouter(
@@ -64,16 +65,14 @@ def receive_event(
     # antet. Ajunge în depozit, nu în răspuns.
     created_event = create_event(event, body_bytes=declared_body_bytes(request))
 
-    # `next_action` rămâne "none": e o DIRECTIVĂ, iar directivele aparțin benzii
-    # de incertitudine și canalului de heartbeat. Dispoziția de treaptă (P2.3) și
-    # prevalența (P2.4) din evenimentul întors spun ce se ȘTIE, nu ce trebuie
-    # făcut. Decizia benzii minime (P2.6) există, dar rămâne în depozit
-    # (`event_band`): nicio escaladare reală nu e încă cerută agentului, iar
-    # două mecanisme de decizie în același răspuns s-ar contrazice pe tăcute.
+    # `next_action` e o DIRECTIVĂ: spune ce trebuie făcut. Dispoziția de treaptă
+    # (P2.3) și prevalența (P2.4) din evenimentul întors spun ce se ȘTIE. Decizia
+    # benzii minime (P2.6) rămâne în depozit (`event_band`): agentul află doar că
+    # îl așteaptă o cerere, nu și de ce.
     return EventCreateResponse(
         message="Event received successfully",
         event=EventResponse.model_validate(created_event),
-        next_action="none",
+        next_action=next_action_after_event(event.agent_id, event.client_event_id),
     )
 
 

@@ -146,8 +146,8 @@ def compute_band_metrics(
         "without_band_by_disposition": dict(sorted(without_band.items())),
         "inherited_without_escalation": inherited_without_escalation,
         "note": (
-            "Banda minima la T0 (P2.6): nicio escaladare reala, next_action ramane "
-            "none, iar decizia sta in depozit, nu pe fir. Se publica TABELUL, nu o "
+            "Banda minima la T0 (P2.6): decizia sta in depozit, nu pe fir. Ce "
+            "cereri de dovezi au urmat nu se vede aici. Se publica TABELUL, nu o "
             "rata: cells numara evenimentele pe dispozitie x prior_sighting x "
             "agents_at_arrival, numitorul e events_with_hash, ca la reputation, deci "
             "orice politica de forma f(dispozitie, vazut inainte) se citeste fara "

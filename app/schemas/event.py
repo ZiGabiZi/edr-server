@@ -383,13 +383,13 @@ class EventCreateResponse(BaseModel):
     redenumirea se descopera in celalalt repo, peste luni. De atunci evenimentul
     intors poarta dispozitia de treapta (P2.3) si prevalenta (P2.4).
 
-    `next_action` ramane "none" si ramane o DIRECTIVA — ce trebuie facut.
-    Dispozitia e ce se stie la adancimea T0. Confundate, ar exista doua
-    mecanisme de decizie in acelasi raspuns, iar banda de incertitudine (§L2.7)
-    ar fi contrazisa pe tacute de un camp care nu-i apartine. Banda minima
-    (P2.6) decide deja la T0, dar decizia sta in depozit (`event_band`), nu aici:
-    pana cand agentul poate executa o escaladare, o directiva pe fir n-ar avea
-    pe cine sa comande.
+    `next_action` e o DIRECTIVA — ce trebuie facut: "request_pending" cand
+    heartbeat-ul urmator aduce cererea de dovezi a acestui eveniment, altfel
+    "none" (contracts/PROTOCOL.md §6.6). Dispozitia e ce se stie la adancimea T0.
+    Confundate, ar exista doua mecanisme de decizie in acelasi raspuns, iar banda
+    de incertitudine (§L2.7) ar fi contrazisa pe tacute de un camp care nu-i
+    apartine. Decizia benzii minime (P2.6) sta in depozit (`event_band`), nu aici:
+    agentul afla ca exista o cerere, nu si motivul ei.
     """
 
     message: str

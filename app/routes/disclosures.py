@@ -4,6 +4,7 @@ from app.schemas.disclosure import DisclosureAnswer, DisclosureAnswerResponse
 from app.security import authenticated_agent_id, require_identity_match
 from app.services.agent_service import agent_exists
 from app.services.disclosure_answers import InvalidAnswer, receive_answer
+from app.services.disclosure_delivery import next_action_after_answer
 from app.services.disclosure_requests import AlreadyAnswered, RequestGone
 from app.wire_middleware import declared_body_bytes
 
@@ -43,4 +44,6 @@ def receive_disclosure(
     except InvalidAnswer as error:
         raise HTTPException(status_code=422, detail=f"Invalid answer: {error}")
 
-    return DisclosureAnswerResponse(next_action="none")
+    return DisclosureAnswerResponse(
+        next_action=next_action_after_answer(answer.agent_id)
+    )

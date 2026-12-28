@@ -169,21 +169,21 @@ def requests_to_send(
     cele mai vechi din așteptare, cât mai e loc. Celor din urmă le pornește acum
     termenul.
     """
-    sent = _open_requests(
-        connection,
-        "agent_id = ? AND first_sent_at > ?",
-        (agent_id, _oldest_valid(now)),
-    )
-    # LIMIT negativ înseamnă în SQLite „fără limită".
-    room = max(0, MAX_SENT_PER_AGENT - len(sent))
-    waiting = _open_requests(
-        connection, "agent_id = ? AND first_sent_at IS NULL", (agent_id,), limit=room
-    )
+    sent = _sent_requests(connection, agent_id, now)
+    waiting = _first_waiting(connection, agent_id, len(sent))
     connection.executemany(
         "UPDATE disclosure_requests SET first_sent_at = ? WHERE request_id = ?",
         [(stamp(now), request.request_id) for request in waiting],
     )
     return sent + waiting
+
+
+def leaving_next(
+    connection: sqlite3.Connection, agent_id: str, now: datetime
+) -> List[Request]:
+    """Cererile pe care agentul le-ar primi prima oară la heartbeat-ul următor."""
+    sent = _sent_requests(connection, agent_id, now)
+    return _first_waiting(connection, agent_id, len(sent))
 
 
 def request_answered_by(
@@ -330,6 +330,28 @@ def closed_requests(
 _COLUMNS = (
     "request_id, sha256, extension_class, tier, agent_id, client_event_id, confirmation"
 )
+
+
+def _sent_requests(
+    connection: sqlite3.Connection, agent_id: str, now: datetime
+) -> List[Request]:
+    """Cererile trimise agentului, al căror termen încă nu a trecut."""
+    return _open_requests(
+        connection,
+        "agent_id = ? AND first_sent_at > ?",
+        (agent_id, _oldest_valid(now)),
+    )
+
+
+def _first_waiting(
+    connection: sqlite3.Connection, agent_id: str, sent: int
+) -> List[Request]:
+    """Cele mai vechi cereri netrimise ale agentului, câte mai au loc."""
+    # LIMIT negativ înseamnă în SQLite „fără limită".
+    room = max(0, MAX_SENT_PER_AGENT - sent)
+    return _open_requests(
+        connection, "agent_id = ? AND first_sent_at IS NULL", (agent_id,), limit=room
+    )
 
 
 def _open_requests(

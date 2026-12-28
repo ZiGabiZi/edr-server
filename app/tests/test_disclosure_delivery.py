@@ -1,5 +1,6 @@
 """
-Cererile de dovezi din răspunsul la heartbeat: ce pleacă, când și ce nu strică.
+Cererile de dovezi din răspunsul la heartbeat: ce pleacă, când, ce grăbește
+heartbeat-ul și ce nu strică.
 
 Regulile sunt verificate și separat, pe evidența cererilor. Aici se verifică legarea
 lor de rute: o ordine greșită nu dă nicio eroare, ci doar pierde fișiere.
@@ -20,6 +21,7 @@ import app.services.content_state as content_state
 import app.services.disclosure_requests as ledger
 import app.services.event_store as event_store
 import app.services.reputation_disposition as disposition
+from app.services.disclosure_delivery import NO_ACTION, REQUEST_PENDING
 
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "wire-contract.json"
@@ -62,9 +64,8 @@ def park(client, monkeypatch):
     return client
 
 
-def _report(client, name="a", agent_id="agent-1"):
-    """Agentul raportează un fișier necunoscut."""
-    event_id = str(uuid4())
+def _send_event(client, event_id, name="a", agent_id="agent-1"):
+    """Ce îi spune serverul agentului să facă după eveniment."""
     response = client.post(
         "/api/events",
         json={
@@ -78,6 +79,13 @@ def _report(client, name="a", agent_id="agent-1"):
         },
     )
     assert response.status_code == 200, response.text
+    return response.json()["next_action"]
+
+
+def _report(client, name="a", agent_id="agent-1"):
+    """Agentul raportează un fișier necunoscut."""
+    event_id = str(uuid4())
+    _send_event(client, event_id, name, agent_id)
     return event_id
 
 
@@ -104,6 +112,7 @@ def _answer(client, request, agent_id="agent-1"):
         },
     )
     assert response.status_code == 200, response.text
+    return response.json()["next_action"]
 
 
 def _rows(query):
@@ -311,6 +320,59 @@ def test_a_heartbeat_that_fails_does_not_start_the_time(park, monkeypatch):
     assert _sent() == [False]
 
 
+# ── Ce grăbește heartbeat-ul ─────────────────────────────────────────────────
+
+
+def test_only_an_event_whose_request_leaves_next_hurries_the_heartbeat(park):
+    """O grăbire pentru al nouălea fișier n-ar aduce nimic: nu mai are loc."""
+    hurried = []
+    for n in range(10):
+        event_id = str(uuid4())
+        if _send_event(park, event_id, f"fisier-{n}") == REQUEST_PENDING:
+            hurried.append(event_id)
+
+    requests = _requested(park)
+
+    assert len(hurried) == 8
+    assert [request["client_event_id"] for request in requests] == hurried
+    assert _send_event(park, str(uuid4()), "inca unul") == NO_ACTION
+
+
+def test_an_event_without_its_own_request_does_not_hurry(park, monkeypatch):
+    _report(park, "a", "agent-1")
+
+    # Cererea fișierului e la agent-1, care nu a primit-o încă.
+    assert _send_event(park, str(uuid4()), "a", "agent-2") == NO_ACTION
+
+    monkeypatch.setattr(
+        disposition,
+        "for_event",
+        lambda sha256, run_id: {"disposition": disposition.KNOWN_SOFTWARE},
+    )
+    assert _send_event(park, str(uuid4()), "cunoscut", "agent-1") == NO_ACTION
+
+
+def test_a_retransmitted_event_hurries_until_the_request_leaves(park):
+    """Primul răspuns s-a putut pierde, și grăbirea odată cu el."""
+    event_id = str(uuid4())
+    assert _send_event(park, event_id) == REQUEST_PENDING
+    assert _send_event(park, event_id) == REQUEST_PENDING
+
+    _requested(park)
+    assert _send_event(park, event_id) == NO_ACTION
+
+
+def test_an_answer_hurries_while_other_requests_wait(park):
+    for n in range(9):
+        _report(park, f"fisier-{n}")
+    _report(park, "al altcuiva", "agent-2")
+    requests = _requested(park)
+
+    assert _answer(park, requests[0]) == REQUEST_PENDING
+    _requested(park)
+    assert _answer(park, requests[1]) == NO_ACTION
+
+
 # ── Ce nu strică ─────────────────────────────────────────────────────────────
 
 
@@ -354,6 +416,24 @@ def test_after_a_failure_the_requests_leave_at_the_next_heartbeat(
 
     (request,) = _requested(park)
     assert request["client_event_id"] == event_id
+
+
+def test_an_event_and_an_answer_are_kept_even_if_the_next_step_is_unknown(
+    park, monkeypatch, caplog
+):
+    """Sunt deja salvate, iar o eroare l-ar face pe agent să le trimită din nou."""
+
+    def fail(*arguments):
+        raise RuntimeError("oprit")
+
+    _report(park, "a")
+    (request,) = _requested(park)
+    monkeypatch.setattr(ledger, "leaving_next", fail)
+
+    assert _send_event(park, str(uuid4()), "b") == NO_ACTION
+    assert _answer(park, request) == NO_ACTION
+    assert len(_errors(caplog)) == 2
+    assert len(_requested(park)) == 1
 
 
 def test_a_request_that_cannot_be_written_in_the_answer_is_not_marked_as_sent(

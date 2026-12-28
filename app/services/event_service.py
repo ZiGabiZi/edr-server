@@ -148,7 +148,7 @@ def create_event(event: EventCreateRequest, body_bytes: Optional[int] = None) ->
     ) -> Tuple[Dict[str, Any], Optional[dict]]:
         # Banda minimă (P2.6): decizia din dispoziția și prevalența PRIMEI
         # sosiri. Stă în `event_band`, nu în payload: payload-ul e răspunsul
-        # rutei, iar forma deciziei pe fir e `next_action`, care rămâne "none".
+        # rutei, iar agentul află prin `next_action` doar că există o cerere.
         band = uncertainty_band.for_event(reputation, sighting["prior_sighting"])
         _follow_analysis(connection, event, band)
 

@@ -387,9 +387,9 @@ lucrării. Evenimentul se acceptă și atunci: un 5xx ar cupla disponibilitatea
 telemetriei de cea a reputației, iar coada agentului ar reîncerca la nesfârșit un
 eveniment perfect valid.
 
-`next_action` rămâne `"none"`. O directivă spune ce trebuie făcut, o dispoziție
-spune ce se știe; două mecanisme de decizie în același răspuns s-ar contrazice pe
-tăcute, iar decizia aparține benzii de incertitudine.
+Dispoziția nu e o directivă. O directivă (`next_action`) spune ce trebuie făcut, o
+dispoziție spune ce se știe; două mecanisme de decizie în același răspuns s-ar
+contrazice pe tăcute, iar decizia aparține benzii de incertitudine.
 
 **Ce se persistă:** dispoziția, în evenimentul stocat, deci ce știa serverul la
 T0 într-o rulare se poate reconstrui după ce răspunsul a plecat. La o
@@ -454,9 +454,9 @@ parc.
 
 Dispoziția și prevalența sunt dovezi. Banda e locul unde dovezile devin o
 decizie: pentru fiecare eveniment cu amprentă, serverul decide dacă fișierul s-ar
-închide la T0 sau ar urca pe scară. **Nimic nu escaladează încă în realitate:**
-`next_action` rămâne `"none"`, iar decizia stă în depozitul serverului (tabelul
-`event_band`), nu în răspuns.
+închide la T0 sau ar urca pe scară. Decizia stă în depozitul serverului (tabelul
+`event_band`), nu în răspuns: agentul află prin `next_action` doar că îl așteaptă
+o cerere, nu și de ce.
 
 Un tabel de decizie, nu un scor (`app/services/uncertainty_band.py`, politica
 `t0-min-1`). Primul rând care se potrivește câștigă:
@@ -679,9 +679,10 @@ Partea de server a lucrării:
 
 ## Ce urmează
 
-**Treapta T1 și escaladarea reală.** Banda decide azi că un fișier ar escalada,
-dar nimeni nu cere nimic: `next_action` rămâne `"none"`, iar `collect_file_path`
-din directiva de heartbeat e un câmp nefolosit.
+**Treapta T1 și escaladarea reală.** Serverul cere vectorul T1 al unui fișier
+necunoscut în răspunsul la heartbeat și îl judecă. Lipsesc contabilitatea
+octeților T1, confirmarea de la al doilea agent și proba cap-coadă.
+`collect_file_path` din directiva de heartbeat e un câmp nefolosit.
 
 Oracolul e calculat: motorul din `app/analysis/` a rulat pe fișierul întreg,
 pentru fiecare conținut din corpus, după o pre-înregistrare publică
@@ -690,12 +691,9 @@ ele sunt în [oracol-1-rezultate.md](measurements/oracol-1-rezultate.md). Testul
 putere a arătat că T1 rămâne pe scară și T2 iese
 ([putere-1-rezultate.md](measurements/putere-1-rezultate.md)). Regulile YARA rămân
 pe server: o comparație a măsurat ce s-ar pierde dacă ar rula pe agent
-([yara-agent-1-rezultate.md](measurements/yara-agent-1-rezultate.md)). Rămân, în
-ordine:
-
-1. cererea T1 către agent, într-o versiune nouă a contractului de fir;
-2. motorul chemat de server: pe vectorul primit la T1 și pe fișierul întreg la
-   T3. Azi serverul nu judecă încă niciun fișier.
+([yara-agent-1-rezultate.md](measurements/yara-agent-1-rezultate.md)). Rămâne
+treapta T3: motorul chemat de server pe fișierul întreg, pentru ce nu se decide
+la T1.
 
 **Mașina de stări pe amprentă.** Definită în `PROTOCOL.md` §5: stările unui
 conținut pe scară, memoria verdictelor, expirarea și plafonul de divulgare.

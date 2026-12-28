@@ -260,13 +260,13 @@ def test_without_a_snapshot_the_event_is_held(client, registered_agent_id):
 
 def test_the_decision_never_reaches_the_wire(client, registered_agent_id, instantaneu):
     """
-    B6: răspunsul rutei e contract (v12). Decizia stă în `event_band`, iar forma
-    ei pe fir e `next_action`, care rămâne "none".
+    B6: răspunsul rutei e contract. Decizia stă în `event_band`, iar pe fir
+    `next_action` spune doar că există o cerere, nu și motivul ei.
     """
     raspuns = _fisier(client, registered_agent_id, NECUNOSCUT, "evt-1").json()
     text = str(raspuns)
 
-    assert raspuns["next_action"] == "none"
+    assert raspuns["next_action"] == "request_pending"
     assert "band" not in raspuns["event"]
     assert "prior_sighting" not in raspuns["event"]["prevalence"]
 
