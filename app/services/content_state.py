@@ -14,6 +14,9 @@ minte dacă analiza e deja în lucru și pe cine să întrebe (contracts/PROTOCO
 cu altă extensie poate ajunge (§3.7). Un fișier descărcat sub un nume provizoriu și
 apoi redenumit e același fișier.
 
+Un verdict dat după un singur agent mai cere o dovadă, de la altul (§5.2). Cât o
+așteaptă, conținutul rămâne `inchis`; cererea se vede doar în evidența cererilor.
+
 Stările `esuat` și `notat_T1` din contract nu apar în bază: eșecul unui agent sau
 sosirea dovezii și ce urmează după ele se scriu în aceeași tranzacție.
 
@@ -23,14 +26,20 @@ funcțiile primesc conexiunea din event_store.transaction().
 
 import logging
 import sqlite3
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, List, Optional, Tuple
 
 import app.services.disclosure_requests as ledger
-from app.analysis import Decision, Judgement
+from app.analysis import Decision
 from app.services.disclosure_requests import Content, Request, stamp
-from app.services.verdicts import judge_vector, record_verdict, vector_for_class
+from app.services.evidence import (
+    Evidence,
+    is_confirmed,
+    is_contradicted,
+    known_evidence,
+    store_evidence,
+)
+from app.services.verdicts import judge_vector, record_verdict
 
 
 logger = logging.getLogger(__name__)
@@ -43,14 +52,6 @@ UNDECIDED_BY_POLICY = "nedecis_sub_politica"
 # Spune despre un agent dacă e oprit. Vine din afară: registrul agenților trăiește
 # în memorie, nu în bază.
 IsOffline = Callable[[str], bool]
-
-
-@dataclass(frozen=True)
-class Evidence:
-    """Vectorul T1 și versiunea extractorului care l-a calculat."""
-
-    vector: bytes
-    extractor_version: str
 
 
 def record_report(
@@ -102,16 +103,12 @@ def request_evidence(
     Raportarea trebuie să fie deja scrisă cu record_report.
     """
     state = state_of(connection, content)
-    if state in (REQUESTED, CLOSED):
-        return
-    asked = _asked(connection, content)
-    # Dovada e deja aici, iar pe fișier îl oprește plafonul serverului.
-    if any(outcome == ledger.OK for _, outcome in asked):
+    if state == REQUESTED:
         return
     # După un refuz, doar un agent încă neîntrebat redeschide analiza. Altfel, cel
     # care refuză ar fi întrebat din nou la fiecare salvare a fișierului.
     if state == UNDECIDED_BY_POLICY and any(
-        request.agent_id == agent_id for request, _ in asked
+        request.agent_id == agent_id for request, _ in _asked(connection, content)
     ):
         return
 
@@ -122,30 +119,18 @@ def record_evidence(
     connection: sqlite3.Connection,
     request: Request,
     evidence: Evidence,
+    is_offline: IsOffline,
     run_id: str,
     now: datetime,
     answer_bytes: Optional[int] = None,
-) -> Judgement:
+) -> None:
     """Încheie cererea cu dovada primită și judecă fișierul după ea."""
     ledger.close_request(
         connection, request.request_id, ledger.OK, run_id, now, answer_bytes
     )
-    connection.execute(
-        "INSERT INTO t1_evidence (request_id, vector, extractor_version)"
-        " VALUES (?, ?, ?)",
-        (request.request_id, evidence.vector, evidence.extractor_version),
-    )
-
-    judgement = _judge(
-        connection,
-        request.content,
-        evidence.vector,
-        request.tier,
-        request.request_id,
-        now,
-    )
-    _settle_other_classes(connection, request.content, run_id, now)
-    return judgement
+    store_evidence(connection, request, evidence)
+    _settle(connection, request.content, is_offline, now)
+    _settle_other_classes(connection, request.content, is_offline, run_id, now)
 
 
 def fail_request(
@@ -207,7 +192,7 @@ def _ask_next(
     now: datetime,
 ) -> None:
     """Deschide o cerere pentru următorul agent sau lasă conținutul nedecis."""
-    if _settle_from_known_evidence(connection, content, now):
+    if _settle(connection, content, is_offline, now):
         return
 
     report = _next_report(connection, content, is_offline, now)
@@ -225,62 +210,61 @@ def _ask_next(
     _set_state(connection, content, state, now)
 
 
-def _judge(
+def _settle(
     connection: sqlite3.Connection,
     content: Content,
-    vector: bytes,
-    tier: str,
-    request_id: str,
+    is_offline: IsOffline,
     now: datetime,
-) -> Judgement:
-    """Judecă fișierul după vector. `request_id` e cererea care a adus dovada."""
-    judgement = judge_vector(vector)
-    if judgement.decision is Decision.UNDECIDED_UNDER_POLICY:
-        state = UNDECIDED_BY_POLICY
-    else:
-        record_verdict(connection, content, tier, request_id, judgement, now)
-        state = CLOSED
-    _set_state(connection, content, state, now)
-    return judgement
-
-
-def _settle_from_known_evidence(
-    connection: sqlite3.Connection, content: Content, now: datetime
 ) -> bool:
-    """Judecă fișierul din dovada dată pentru aceiași octeți cu altă extensie."""
-    known = connection.execute(
-        """
-        SELECT vector, tier, request_id, agent_id
-        FROM disclosure_requests JOIN t1_evidence USING (request_id)
-        WHERE sha256 = ? AND closed_at IS NOT NULL
-        ORDER BY closed_at, request_id
-        """,
-        (bytes.fromhex(content.sha256),),
-    ).fetchall()
+    """
+    Hotărăște starea din dovezile primite; False dacă nu e niciuna de folosit.
 
-    for blob, tier, request_id, agent_id in known:
-        vector = vector_for_class(blob, content.extension_class)
-        if vector is None:
-            continue
+    Un verdict pe care îl susține un singur agent cere confirmarea altuia. Dacă nu
+    are cui, rămâne valabil doar pentru agentul care a dat dovada.
+    """
+    known = known_evidence(connection, content)
+    if not known:
+        return False
 
-        judgement = _judge(connection, content, vector, tier, request_id, now)
-        if judgement.decision is Decision.MALICIOUS:
-            logger.warning(
-                "Content %s (%s) judged malicious from the evidence agent %r gave for "
-                "the same bytes under another extension: score %d, indicators %s.",
-                content.sha256,
-                content.extension_class,
-                agent_id,
-                judgement.interval.score,
-                ", ".join(judgement.lit),
-            )
+    first = known[0]
+    judgement = judge_vector(first.evidence.vector)
+    # Două dovezi care se contrazic le desparte doar fișierul întreg, adică o treaptă
+    # peste plafonul serverului.
+    if is_contradicted(known) or (
+        judgement.decision is Decision.UNDECIDED_UNDER_POLICY
+    ):
+        _set_state(connection, content, UNDECIDED_BY_POLICY, now)
         return True
 
-    return False
+    is_new = record_verdict(
+        connection, content, first.tier, first.request_id, judgement, now
+    )
+    _set_state(connection, content, CLOSED, now)
+    if is_new and judgement.decision is Decision.MALICIOUS:
+        logger.warning(
+            "Content %s (%s) judged malicious from the evidence of agent %r: "
+            "score %d, indicators %s.",
+            content.sha256,
+            content.extension_class,
+            first.agent_id,
+            judgement.interval.score,
+            ", ".join(judgement.lit),
+        )
+
+    if not is_confirmed(known):
+        report = _next_report(connection, content, is_offline, now)
+        if report is not None:
+            # Dacă o confirmare e deja în lucru, baza n-o lasă pe a doua.
+            ledger.open_request(connection, content, *report, now, confirmation=True)
+    return True
 
 
 def _settle_other_classes(
-    connection: sqlite3.Connection, content: Content, run_id: str, now: datetime
+    connection: sqlite3.Connection,
+    content: Content,
+    is_offline: IsOffline,
+    run_id: str,
+    now: datetime,
 ) -> None:
     """
     Dovada abia sosită poate decide și fișierul raportat cu altă extensie.
@@ -293,23 +277,24 @@ def _settle_other_classes(
         for request in ledger.waiting_for_bytes(connection, content.sha256)
     }
     rows = connection.execute(
-        "SELECT extension_class, state FROM content_states WHERE sha256 = ?",
-        (bytes.fromhex(content.sha256),),
+        "SELECT extension_class, state FROM content_states"
+        " WHERE sha256 = ? AND extension_class <> ?",
+        _key(content),
     ).fetchall()
 
     for extension_class, state in rows:
         other = Content(content.sha256, extension_class)
         # O cerere trimisă rămâne a agentului: poate că a început deja calculul.
-        if state == CLOSED or (state == REQUESTED and other not in waiting):
+        if state == REQUESTED and other not in waiting:
             continue
-        # Dovada proprie, dacă există, a fost judecată la sosire.
-        if any(outcome == ledger.OK for _, outcome in _asked(connection, other)):
+        if not known_evidence(connection, other):
             continue
 
-        if _settle_from_known_evidence(connection, other, now) and other in waiting:
+        if other in waiting:
             ledger.close_request(
                 connection, waiting[other], ledger.EVIDENCE_KNOWN, run_id, now
             )
+        _settle(connection, other, is_offline, now)
 
 
 def _set_state(
@@ -348,10 +333,18 @@ def _next_report(
     Agentul de întrebat și evenimentul lui: cel mai recent dintre cei porniți, iar
     dacă toți sunt opriți, cel mai recent dintre ei.
     """
-    tried = {
-        (request.agent_id, request.client_event_id)
-        for request, _ in _asked(connection, content)
-    }
+    asked = _asked(connection, content)
+    tried = {(request.agent_id, request.client_event_id) for request, _ in asked}
+
+    # Confirmarea trebuie să vină de la alt agent. Cine a refuzat-o din politică ar
+    # refuza la fiecare salvare a fișierului.
+    excluded = {item.agent_id for item in known_evidence(connection, content)}
+    if excluded:
+        excluded |= {
+            request.agent_id
+            for request, outcome in asked
+            if outcome == ledger.REFUSED_POLICY
+        }
     rows = connection.execute(
         """
         SELECT agent_id, client_event_id FROM content_reports
@@ -362,7 +355,8 @@ def _next_report(
     )
     # sorted e stabil, deci în fiecare grup rămâne ordinea recenței.
     reports = sorted(
-        (row for row in rows if row not in tried), key=lambda row: is_offline(row[0])
+        (row for row in rows if row not in tried and row[0] not in excluded),
+        key=lambda row: is_offline(row[0]),
     )
     return reports[0] if reports else None
 

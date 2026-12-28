@@ -94,15 +94,20 @@ class Park:
     def asked(self, content=FILE):
         """Agentul cererii deschise și evenimentul din ea; None dacă nu e niciuna."""
         found = [
-            (request.agent_id, request.client_event_id)
+            request
             for agent_id in self._run(ledger.agents_with_open_requests)
             for requests in self._run(ledger.open_requests_of, agent_id)
             for request in requests
             if request.content == content
         ]
         assert len(found) <= 1
-        assert (self.state(content) == REQUESTED) == (len(found) == 1)
-        return found[0] if found else None
+        # O confirmare nu schimbă starea: verdictul există deja.
+        for request in found:
+            assert self.state(content) == (CLOSED if request.confirmation else REQUESTED)
+        if not found:
+            assert self.state(content) != REQUESTED
+            return None
+        return found[0].agent_id, found[0].client_event_id
 
     def outcomes(self, content=FILE):
         closed = self._run(ledger.closed_requests, content)
@@ -281,6 +286,20 @@ def test_after_a_refusal_only_an_agent_not_asked_yet_reopens_the_analysis(park):
 
     event_id = park.reported("agent-2")
     assert park.asked() == ("agent-2", event_id)
+
+
+def test_who_refused_may_be_asked_again_for_a_newer_report(park):
+    """Cât timp nimeni n-a dat dovada; o confirmare refuzată nu se mai cere."""
+    park.reported("agent-1")
+    park.reported("agent-2")
+    (request,) = park.heartbeat("agent-1")
+    park.fails(request, "refused_policy")
+    (request,) = park.heartbeat("agent-2")
+    event_id = park.reported("agent-1")
+
+    park.fails(request)
+
+    assert park.asked() == ("agent-1", event_id)
 
 
 def test_a_refusal_for_one_class_says_nothing_about_the_other(park):

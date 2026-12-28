@@ -7,6 +7,7 @@ from app.services import (
     disclosure_requests,
     event_service,
     event_store,
+    evidence,
     held_contents,
     wire_accounting,
 )
@@ -162,6 +163,9 @@ def disclosure_metrics(
         sent_requests = disclosure_requests.sent_totals(
             connection, scope.run_id, agent_id
         )
+        second_evidence = evidence.count_comparisons(
+            connection, scope.run_id, agent_id
+        )
 
     # Măsurătoarea pe canale, luată ÎNAINTE de calcul: numărătorul afirmației
     # centrale sunt evenimentele și dovezile, și doar ele. Controlul e prag
@@ -292,7 +296,7 @@ def disclosure_metrics(
     metrics["band"]["held_contents"] = held_contents.totals()
 
     metrics["requests"] = compute_request_metrics(
-        closed_requests, *open_requests, *sent_requests
+        closed_requests, *open_requests, *sent_requests, second_evidence
     )
 
     # Retransmisiile care nu sunt retransmisii (METRICS.md §1.3). Se citesc din

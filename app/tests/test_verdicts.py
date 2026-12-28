@@ -26,7 +26,6 @@ from app.analysis.version import current_version
 from app.schemas.disclosure import DisclosureAnswer
 from app.services.content_state import CLOSED, REQUESTED, UNDECIDED_BY_POLICY
 from app.services.disclosure_requests import Content
-from app.services.event_store import EventStoreError
 from app.tests.analysis_vectors import make_vector
 from app.tests.test_disclosure_route import _encoded
 from pdp.schema import (
@@ -182,8 +181,15 @@ def test_the_same_bytes_under_another_extension_are_judged_apart():
 # ── După verdict ─────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("agent_id", ["agent-1", "agent-2"])
-@pytest.mark.parametrize("block", [MALICIOUS, {}])
+@pytest.mark.parametrize(
+    ("block", "agent_id"),
+    [
+        ({}, "agent-1"),
+        ({}, "agent-2"),
+        # Un alt agent ar primi o cerere de confirmare.
+        (MALICIOUS, "agent-1"),
+    ],
+)
 def test_evidence_already_received_is_not_requested_again(block, agent_id):
     _answer("agent-1", _pe(**block))
     state = _state()
@@ -232,15 +238,14 @@ def test_a_verdict_is_never_overwritten():
     before = _rows("SELECT * FROM verdicts")
     later = datetime.now(timezone.utc) + timedelta(minutes=1)
 
-    with pytest.raises(EventStoreError):
-        with event_store.transaction() as connection:
-            verdicts.record_verdict(
-                connection,
-                FILE,
-                "T1",
-                "alta",
-                verdicts.judge_vector(_pe(**MALICIOUS)),
-                later,
-            )
+    with event_store.transaction() as connection:
+        assert not verdicts.record_verdict(
+            connection,
+            FILE,
+            "T1",
+            "alta",
+            verdicts.judge_vector(_pe(**MALICIOUS)),
+            later,
+        )
 
     assert _rows("SELECT * FROM verdicts") == before

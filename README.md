@@ -233,7 +233,7 @@ GET /api/metrics/disclosure
 | `reputation` | dispozițiile de la T0 | §3.5 |
 | `prevalence` | pe câte mașini a văzut parcul fiecare conținut | §3.6 |
 | `band` | ce ar decide banda minimă la T0 | §3.7 |
-| `requests` | cum s-au încheiat cererile de dovezi, câți octeți a trimis fiecare endpoint și cât au costat cererile | `PROTOCOL.md` §6.8 |
+| `requests` | cum s-au încheiat cererile de dovezi, câți octeți a trimis fiecare endpoint, cât au costat cererile și ce a arătat a doua dovadă | `PROTOCOL.md` §6.8 |
 | `ingestion` | câte sosiri au refolosit un `client_event_id` cu alt hash | §1.3 |
 
 **Numărătorul e măsurat, nu estimat.** Agentul declară în antete câți octeți a
@@ -489,6 +489,10 @@ aflat după apare în `band.held_contents`.
 extensia schimbă un singur steag din vector, deci serverul judecă fișierul din dovada
 pe care o are (`PROTOCOL.md` §3.7). La scripturi și html o cere din nou.
 
+**Un verdict are nevoie de doi agenți.** Vectorul e o afirmație a agentului, deci
+serverul cere aceeași dovadă și altei mașini care are fișierul (`PROTOCOL.md` §5.2).
+Dacă dovezile diferă, verdictul nu se mai folosește, iar fișierul rămâne nedecis.
+
 Cifra publicată e **tabelul**, în secțiunea `band` (`METRICS.md` 3.7): celulele
 dispoziție × văzut înainte × prevalență la sosire, din care se citește orice
 politică fără altă rulare. Alături stau ambele politici pre-înregistrate
@@ -692,8 +696,8 @@ Partea de server a lucrării:
 ## Ce urmează
 
 **Treapta T1 și escaladarea reală.** Serverul cere vectorul T1 al unui fișier
-necunoscut în răspunsul la heartbeat și îl judecă. Lipsesc confirmarea de la al
-doilea agent și proba cap-coadă.
+necunoscut în răspunsul la heartbeat, îl judecă și cere confirmarea altui agent.
+Lipsesc închiderea la T0 a unui fișier cu verdict și proba cap-coadă.
 `collect_file_path` din directiva de heartbeat e un câmp nefolosit.
 
 Oracolul e calculat: motorul din `app/analysis/` a rulat pe fișierul întreg,

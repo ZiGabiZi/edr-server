@@ -17,7 +17,7 @@ from typing import Optional
 from app.analysis import Judgement, judge
 from app.analysis.extension_class import UNKNOWN
 from app.services.disclosure_requests import Content, stamp
-from pdp import Family, VectorFormatError, decode_vector
+from pdp import Family, decode_vector
 from pdp.schema import FLAG_EXTENSION_MISMATCH, encode_vector
 
 
@@ -39,13 +39,9 @@ def vector_for_class(vector: bytes, extension_class: str) -> Optional[bytes]:
     Vectorul pe care l-ar da aceiași octeți cu o extensie din altă clasă.
 
     None dacă doar un agent îl poate calcula: la scripturi, html și fișierele
-    nerecunoscute, extensia schimbă măsurile (contracts/PROTOCOL.md §3.7). La fel
-    pentru un vector păstrat într-o schemă pe care serverul nu o mai citește.
+    nerecunoscute, extensia schimbă măsurile (contracts/PROTOCOL.md §3.7).
     """
-    try:
-        known = decode_vector(vector)
-    except VectorFormatError:
-        return None
+    known = decode_vector(vector)
     if known.family not in _OWN_CLASS:
         return None
 
@@ -67,18 +63,19 @@ def record_verdict(
     request_id: str,
     judgement: Judgement,
     now: datetime,
-) -> None:
+) -> bool:
     """
-    Scrie verdictul lângă cererea care a adus dovada.
+    Scrie verdictul lângă cererea care a adus dovada; False dacă era deja scris.
 
     Cererea poate fi a aceluiași fișier cu altă extensie.
     """
-    connection.execute(
+    cursor = connection.execute(
         """
         INSERT INTO verdicts
             (sha256, extension_class, engine, ruleset, tier,
              verdict, score, indicators, request_id, decided_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT DO NOTHING
         """,
         (
             bytes.fromhex(content.sha256),
@@ -93,3 +90,4 @@ def record_verdict(
             stamp(now),
         ),
     )
+    return cursor.rowcount == 1

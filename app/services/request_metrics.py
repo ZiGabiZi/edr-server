@@ -23,6 +23,7 @@ def compute_request_metrics(
     open_waiting: int,
     times_sent: int,
     sent_bytes: int,
+    second_evidence: Dict[str, int],
 ) -> Dict[str, Any]:
     """Tabelul cererilor încheiate, câte mai sunt deschise și cât a costat trimiterea."""
     by_outcome = dict.fromkeys(sorted(OUTCOMES), 0)
@@ -49,6 +50,7 @@ def compute_request_metrics(
         "answers_without_size": without_size,
         "open_now": {"sent": open_sent, "waiting": open_waiting},
         "sent_in_heartbeats": {"requests": times_sent, "bytes": sent_bytes},
+        "second_evidence": second_evidence,
         "note": (
             "Cererile de dovezi incheiate in rularea ceruta, pe rezultat. O cerere "
             "se numara in rularea in care s-a incheiat, nu in cea in care a fost "
@@ -61,6 +63,10 @@ def compute_request_metrics(
             "cifrele rularii curente se mai pot schimba. sent_in_heartbeats e "
             "traficul de la server la agent, in rularea in care a plecat: o cerere se "
             "repeta la fiecare heartbeat pana la raspuns si se numara de fiecare "
-            "data. Nu intra in divulgare."
+            "data. Nu intra in divulgare. second_evidence spune ce au aratat "
+            "dovezile venite dupa prima, pentru acelasi fisier: confirmed e aceeasi "
+            "dovada de la alt agent, contradicted e alta dovada din acelasi "
+            "extractor, not_comparable e o dovada din alta versiune a lui. Intre "
+            "agenti cinstiti, contradicted e zero; orice alta valoare se explica."
         ),
     }

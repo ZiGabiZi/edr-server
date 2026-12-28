@@ -17,11 +17,10 @@ from functools import partial
 from typing import Optional
 
 import app.services.disclosure_requests as ledger
-from app.analysis import Decision, Judgement
 from app.schemas.disclosure import DisclosureAnswer
 from app.services import content_state, event_store, measurement_run
 from app.services.agent_service import is_offline
-from app.services.content_state import Evidence
+from app.services.evidence import Evidence
 from pdp import decode_vector
 
 
@@ -45,7 +44,6 @@ def receive_answer(answer: DisclosureAnswer, answer_bytes: Optional[int]) -> Non
 
     evidence: Optional[Evidence] = None
     problem: Optional[InvalidAnswer] = None
-    judgement: Optional[Judgement] = None
     try:
         evidence = _read_evidence(answer)
     except InvalidAnswer as error:
@@ -56,8 +54,8 @@ def receive_answer(answer: DisclosureAnswer, answer_bytes: Optional[int]) -> Non
             connection, answer.request_id, answer.agent_id, now
         )
         if evidence is not None:
-            judgement = content_state.record_evidence(
-                connection, request, evidence, run_id, now, answer_bytes
+            content_state.record_evidence(
+                connection, request, evidence, offline, run_id, now, answer_bytes
             )
         else:
             outcome = answer.outcome if problem is None else ledger.INVALID_ANSWER
@@ -74,17 +72,6 @@ def receive_answer(answer: DisclosureAnswer, answer_bytes: Optional[int]) -> Non
         )
         # Abia după tranzacție: ridicată înăuntru, ar anula închiderea cererii.
         raise problem
-
-    if judgement is not None and judgement.decision is Decision.MALICIOUS:
-        logger.warning(
-            "Content %s (%s) judged malicious from the evidence of agent %r: "
-            "score %d, indicators %s.",
-            request.content.sha256,
-            request.content.extension_class,
-            answer.agent_id,
-            judgement.interval.score,
-            ", ".join(judgement.lit),
-        )
 
     if answer.outcome == ledger.REFUSED_UNKNOWN:
         logger.warning(

@@ -224,6 +224,7 @@ def test_the_bytes_of_each_tier_stay_apart():
             ClosedRequests("agent-1", "T3", "ok", 1, 1, 7_000),
             ClosedRequests("agent-2", "T1", "nou", 5, 0, 0),
         ],
+        second_evidence={"confirmed": 1},
         open_sent=4,
         open_waiting=6,
         times_sent=20,

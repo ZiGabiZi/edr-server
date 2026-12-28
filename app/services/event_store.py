@@ -408,6 +408,14 @@ _SCHEMA = (
         CHECK (length(vector) BETWEEN 1 AND 128)
     )
     """,
+    # Ce a arătat fiecare dovadă venită după prima, pentru același fișier. Regulile
+    # sunt în evidence.py; rularea și agentul se citesc din cerere.
+    """
+    CREATE TABLE IF NOT EXISTS evidence_comparisons (
+        request_id TEXT NOT NULL PRIMARY KEY,
+        result     TEXT NOT NULL
+    ) WITHOUT ROWID
+    """,
     # Verdictele motorului. Cheia e cea din contracts/PROTOCOL.md §3.6: aceeași
     # dovadă, judecată de alt motor sau cu alte reguli, dă alt rând.
     #
