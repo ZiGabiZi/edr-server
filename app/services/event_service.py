@@ -7,18 +7,25 @@ de vizibilitate, acolo sunt schema, constrângerile și conexiunea. Un modul car
 ar face amândouă ar fi imposibil de citit fără să deschizi SQLite.
 """
 
+import sqlite3
 from datetime import datetime, timezone
+from functools import partial
 from threading import Lock
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from app.analysis.extension_class import extension_class
 from app.schemas.event import EventCreateRequest
 from app.services import (
+    content_state,
     event_store,
     measurement_run,
     prevalence,
     reputation_disposition,
     uncertainty_band,
 )
+from app.services.agent_service import is_offline
+from app.services.disclosure_requests import Content
+from pdp import extension_from_path
 
 
 # Rulările pentru care ACEST proces a primit evenimente.
@@ -41,6 +48,11 @@ from app.services import (
 #     decât o întreabă cineva.
 _runs_observed_lock = Lock()
 _runs_observed: Set[str] = set()
+
+
+# Deciziile benzii care nu închid conținutul la T0. `hold` lipsește: acolo nu se
+# știe încă dacă e nevoie de analiză.
+_SENT_TO_ANALYSIS = frozenset({uncertainty_band.ESCALATE, uncertainty_band.INHERIT})
 
 
 def utc_now() -> str:
@@ -99,7 +111,9 @@ def create_event(event: EventCreateRequest, body_bytes: Optional[int] = None) ->
     depozitul îl cheamă în tranzacția evenimentului. Vederea, evenimentul și
     decizia se confirmă deci împreună sau deloc: o inserare picată nu lasă în
     registru un conținut pe care următoarea sosire să-l moștenească fără ca
-    cineva să-l fi escaladat, iar o retransmisie nu atinge registrul.
+    cineva să-l fi escaladat, iar o retransmisie nu atinge registrul. La fel și
+    cererea de dovezi: fără ea, un eveniment escaladat ar aștepta la nesfârșit,
+    fiindcă retransmisia lui nu mai trece prin bandă.
     """
     run_id = measurement_run.current_run_id()
 
@@ -129,14 +143,16 @@ def create_event(event: EventCreateRequest, body_bytes: Optional[int] = None) ->
         "status": "received",
     }
 
-    def complete(sighting: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[dict]]:
+    def complete(
+        connection: sqlite3.Connection, sighting: Dict[str, Any]
+    ) -> Tuple[Dict[str, Any], Optional[dict]]:
         # Banda minimă (P2.6): decizia din dispoziția și prevalența PRIMEI
         # sosiri. Stă în `event_band`, nu în payload: payload-ul e răspunsul
         # rutei, iar forma deciziei pe fir e `next_action`, care rămâne "none".
-        return (
-            {**new_event, "prevalence": prevalence.block(sighting)},
-            uncertainty_band.for_event(reputation, sighting["prior_sighting"]),
-        )
+        band = uncertainty_band.for_event(reputation, sighting["prior_sighting"])
+        _follow_analysis(connection, event, band)
+
+        return {**new_event, "prevalence": prevalence.block(sighting)}, band
 
     stored = event_store.insert_event(
         new_event, body_bytes=body_bytes, complete=complete
@@ -149,6 +165,34 @@ def create_event(event: EventCreateRequest, body_bytes: Optional[int] = None) ->
         _runs_observed.add(stored["run_id"])
 
     return stored
+
+
+def _follow_analysis(
+    connection: sqlite3.Connection, event: EventCreateRequest, band: Optional[dict]
+) -> None:
+    """
+    Ține minte raportarea și, dacă banda n-a închis conținutul, îi cere dovada.
+
+    Și la `inherit`: banda știe doar că parcul a mai văzut conținutul, nu și că
+    analiza lui a pornit. Asta o spune starea lui.
+    """
+    # Fără cale nu se știe clasa extensiei, iar fără identificator agentul n-ar
+    # găsi fișierul: un astfel de eveniment se păstrează, dar nu poate fi cerut.
+    if event.sha256 is None or not event.file_path or not event.client_event_id:
+        return
+
+    content = Content(
+        event.sha256, extension_class(extension_from_path(event.file_path))
+    )
+    now = datetime.now(timezone.utc)
+    content_state.record_report(
+        connection, content, event.agent_id, event.client_event_id, now
+    )
+
+    if band is not None and band["decision"] in _SENT_TO_ANALYSIS:
+        content_state.request_evidence(
+            connection, content, event.agent_id, partial(is_offline, now=now), now
+        )
 
 
 # Emis de server la schimbarea câmpului monitoring din heartbeat.

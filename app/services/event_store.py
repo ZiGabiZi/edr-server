@@ -403,10 +403,11 @@ _INSERT_EVENT_ID_CONFLICT = """
 """
 
 
-# Ce primește `insert_event` ca să încheie un eveniment cu hash: din prevalența
-# citită în tranzacție, evenimentul de stocat și rândul benzii.
+# Ce primește `insert_event` ca să încheie un eveniment cu hash: din conexiune și
+# prevalența citită în tranzacție, evenimentul de stocat și rândul benzii.
 Completion = Callable[
-    [Dict[str, Any]], Tuple[Dict[str, Any], Optional[Dict[str, Any]]]
+    [sqlite3.Connection, Dict[str, Any]],
+    Tuple[Dict[str, Any], Optional[Dict[str, Any]]],
 ]
 
 
@@ -534,9 +535,10 @@ def insert_event(
     tranzacției. Se cheamă numai pentru un eveniment nou cu `sha256`, primește
     prevalența de după vedere (`agents`, `park_agents`, `first_seen`,
     `prior_sighting`) și întoarce evenimentul de stocat și rândul benzii
-    (`policy`, `decision`, `prior_sighting`) sau `None`. Rulează cu lacătul
-    DEȚINUT: nu are voie să cheme depozitul, fiindcă `_lock` nu e reentrant.
-    Fără `complete` nu se înregistrează nicio vedere.
+    (`policy`, `decision`, `prior_sighting`) sau `None`. Primește și conexiunea,
+    ca să poată scrie în aceeași tranzacție. Rulează cu lacătul DEȚINUT: nu are
+    voie să cheme funcțiile publice ale depozitului, fiindcă `_lock` nu e
+    reentrant. Fără `complete` nu se înregistrează nicio vedere.
 
     `body_bytes` e plicul de pe fir: octeții corpului cererii care a adus
     evenimentul. Se consemnează în `event_wire`, nu în payload, și NUMAI când
@@ -664,7 +666,7 @@ def _insert_new_event_locked(
         sighting = _record_and_count_sighting_locked(
             connection, bytes.fromhex(digest), event["agent_id"], event["received_at"]
         )
-        event, band = complete(sighting)
+        event, band = complete(connection, sighting)
 
     cursor = connection.execute(
         _INSERT_EVENT,
