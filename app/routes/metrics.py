@@ -52,13 +52,25 @@ MEASUREMENT_PAST_RUN = (
     "printre cele observate de el; numaratorul revine la estimare"
 )
 
+MEASUREMENT_PARTIAL = (
+    "o parte din evenimente sau din dovezi au venit fara incarnare ori fara marime, "
+    "deci lipsesc din octetii masurati; numaratorul revine la estimare"
+)
+
+MEASUREMENT_EMPTY = (
+    "procesul n-a masurat niciun octet de eveniment, iar zero masurat nu e o "
+    "masuratoare; numaratorul revine la estimare"
+)
+
 MEASUREMENT_ALL_RUNS = (
     "agregatul acopera rulari dinainte de pornirea procesului, pe care "
     "contabilizarea de fir nu le-a vazut; numaratorul revine la estimare"
 )
 
 
-def _measurement_verdict(scope: RunScope) -> tuple:
+def _measurement_verdict(
+    scope: RunScope, agent_id: Optional[str], measured_event_bytes: int
+) -> tuple:
     """
     Spune dacă octeții măsurați de proces pot fi numărătorul acestei cifre.
 
@@ -76,6 +88,12 @@ def _measurement_verdict(scope: RunScope) -> tuple:
 
     if not scope.is_current and scope.run_id not in observed:
         return False, MEASUREMENT_PAST_RUN
+
+    if wire_accounting.is_partly_measured(agent_id):
+        return False, MEASUREMENT_PARTIAL
+
+    if not measured_event_bytes:
+        return False, MEASUREMENT_EMPTY
 
     return True, MEASUREMENT_APPLIES
 
@@ -152,7 +170,7 @@ def disclosure_metrics(
 
     # ...dar numai dacă octeții aceia descriu chiar rularea cerută. Altfel se
     # raportează mai jos ca diagnostic al procesului, fără să intre în cifră.
-    applies, verdict = _measurement_verdict(scope)
+    applies, verdict = _measurement_verdict(scope, agent_id, measured_events["bytes"])
 
     # Plicurile de pe fir, per eveniment, pentru numitor (edr-server#14). Citite
     # pe aceeași rulare ca evenimentele și date funcției doar când numărătorul

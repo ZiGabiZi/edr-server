@@ -47,7 +47,13 @@ from typing import Callable
 
 from fastapi import FastAPI, Request, Response
 
-from app.services import auth_service, wire_accounting, wire_alarm
+from app.services import (
+    auth_service,
+    event_service,
+    measurement_run,
+    wire_accounting,
+    wire_alarm,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -150,24 +156,42 @@ def account_for_request(request: Request) -> None:
 
     byte_count = declared_body_bytes(request)
 
-    if byte_count is None:
-        wire_accounting.record_unattributable(wire_accounting.UNATTRIBUTABLE_UNSIZED)
-        return
-
     if byte_count == 0:
         # Un corp gol nu divulgă nimic. Nu e o anomalie de raportat, doar o
         # cerere fără conținut — contabilizarea ei ar adăuga mesaje fără octeți.
         return
 
     presented_key = request.headers.get(auth_service.AGENT_KEY_HEADER)
+    agent_id = auth_service.agent_id_for_key(presented_key) if presented_key else None
+    channel = channel_for_path(request.url.path)
+
+    _count_body(request, byte_count, presented_key, agent_id, channel)
+
+    # Aici, nu în rute: o cerere respinsă de schemă nu ajunge la rută, dar octeții
+    # ei sunt deja numărați, deci și rularea în care au venit trebuie știută. După
+    # numărare, fiindcă rularea se citește din bază, iar baza poate eșua.
+    if agent_id is not None and channel in wire_accounting.DISCLOSURE_CHANNELS:
+        event_service.note_run_observed(measurement_run.current_run_id())
+
+
+def _count_body(
+    request: Request,
+    byte_count: int | None,
+    presented_key: str | None,
+    agent_id: str | None,
+    channel: str,
+) -> None:
+    if byte_count is None:
+        wire_accounting.record_unattributable(
+            wire_accounting.UNATTRIBUTABLE_UNSIZED, agent_id=agent_id, channel=channel
+        )
+        return
 
     if not presented_key:
         wire_accounting.record_unattributable(
             wire_accounting.UNATTRIBUTABLE_NO_KEY, byte_count
         )
         return
-
-    agent_id = auth_service.agent_id_for_key(presented_key)
 
     if agent_id is None:
         wire_accounting.record_unattributable(
@@ -179,7 +203,7 @@ def account_for_request(request: Request) -> None:
 
     if not instance_id:
         wire_accounting.record_unattributable(
-            wire_accounting.UNATTRIBUTABLE_NO_INSTANCE, byte_count
+            wire_accounting.UNATTRIBUTABLE_NO_INSTANCE, byte_count, agent_id, channel
         )
         return
 
@@ -190,7 +214,7 @@ def account_for_request(request: Request) -> None:
         agent_id=agent_id,
         agent_instance_id=instance_id,
         byte_count=byte_count,
-        channel=channel_for_path(request.url.path),
+        channel=channel,
         reported_attempted=wire_accounting.parse_reported_bytes(raw_attempted),
         reported_delivered=wire_accounting.parse_reported_bytes(raw_delivered),
         report_present=raw_attempted is not None or raw_delivered is not None,

@@ -38,7 +38,7 @@ De ce nimic nu se pierde:
 
 from dataclasses import dataclass, field, replace
 from threading import Lock
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Set, Tuple
 
 
 # Motivele pentru care octeții primiți nu pot fi puși pe seama unei încarnări.
@@ -87,6 +87,9 @@ CHANNELS = (
     CHANNEL_EVIDENCE,
     CHANNEL_OTHER,
 )
+
+# Canalele care intră în cifra de divulgare (METRICS.md §7.5).
+DISCLOSURE_CHANNELS = frozenset({CHANNEL_EVENTS, CHANNEL_EVIDENCE})
 
 
 @dataclass(frozen=True)
@@ -158,6 +161,8 @@ class UnattributableCounters:
 class _Store:
     incarnations: Dict[Tuple[str, str], IncarnationAccount] = field(default_factory=dict)
     unattributable: Dict[str, UnattributableCounters] = field(default_factory=dict)
+    # Agenții cunoscuți din a căror divulgare o parte nu s-a putut atribui.
+    partly_measured: Set[str] = field(default_factory=set)
 
 
 _store = _Store()
@@ -318,7 +323,12 @@ def record_attributed(
         )
 
 
-def record_unattributable(reason: str, byte_count: int = 0) -> None:
+def record_unattributable(
+    reason: str,
+    byte_count: int = 0,
+    agent_id: Optional[str] = None,
+    channel: str = CHANNEL_OTHER,
+) -> None:
     """
     Contabilizează octeți primiți care nu se pot pune pe seama nimănui.
 
@@ -331,6 +341,9 @@ def record_unattributable(reason: str, byte_count: int = 0) -> None:
     pentru că ar fi zero. De asta are motiv propriu: numărul de mesaje se vede,
     iar cine citește raportul știe că acolo lipsesc octeți, în loc să creadă că
     nu erau.
+
+    `agent_id` se dă când cheia e cunoscută. Octeții lui lipsesc atunci de pe canal,
+    deci suma canalului nu mai e tot ce a divulgat.
     """
     if reason not in UNATTRIBUTABLE_REASONS:
         raise ValueError(
@@ -342,6 +355,9 @@ def record_unattributable(reason: str, byte_count: int = 0) -> None:
         raise ValueError(f"Numar de octeti negativ la neatribuit: {byte_count}.")
 
     with _lock:
+        if agent_id is not None and channel in DISCLOSURE_CHANNELS:
+            _store.partly_measured.add(agent_id)
+
         current = _store.unattributable.get(reason, UnattributableCounters())
         _store.unattributable[reason] = UnattributableCounters(
             messages=current.messages + 1,
@@ -677,6 +693,14 @@ def measured_by_channel(agent_id: Optional[str] = None) -> Dict[str, Dict[str, i
     return totals
 
 
+def is_partly_measured(agent_id: Optional[str] = None) -> bool:
+    """Dacă din divulgarea agentului, sau a oricăruia, lipsesc octeți de pe canale."""
+    with _lock:
+        if agent_id is None:
+            return bool(_store.partly_measured)
+        return agent_id in _store.partly_measured
+
+
 def account_for(agent_id: str, agent_instance_id: str) -> Optional[IncarnationAccount]:
     """Contul unei încarnări, sau None dacă n-a trimis niciodată nimic."""
     with _lock:
@@ -694,3 +718,4 @@ def reset_for_tests() -> None:
     with _lock:
         _store.incarnations.clear()
         _store.unattributable.clear()
+        _store.partly_measured.clear()

@@ -22,7 +22,6 @@ from app.schemas.disclosure import DisclosureAnswer
 from app.services import content_state, event_store, measurement_run
 from app.services.agent_service import is_offline
 from app.services.content_state import Evidence
-from app.services.event_service import note_run_observed
 from pdp import decode_vector
 
 
@@ -42,8 +41,6 @@ def receive_answer(answer: DisclosureAnswer, answer_bytes: Optional[int]) -> Non
     """
     now = datetime.now(timezone.utc)
     run_id = measurement_run.current_run_id()
-    # Și un răspuns refuzat mai jos a fost numărat pe fir, tot în rularea aceasta.
-    note_run_observed(run_id)
     offline = partial(is_offline, now=now)
 
     evidence: Optional[Evidence] = None

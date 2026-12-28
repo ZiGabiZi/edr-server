@@ -22,8 +22,10 @@ Cazurile păzite aici:
 
 import hashlib
 
+import app.services.event_service as event_service
 import app.services.event_store as event_store
 import app.services.measurement_run as measurement_run
+import app.services.wire_accounting as wire_accounting
 from app.wire_middleware import WIRE_INSTANCE_HEADER
 
 
@@ -65,6 +67,14 @@ def _disclosure(client, **params):
     assert response.status_code == 200, response.text
 
     return response.json()
+
+
+def _restart_server():
+    """Contabilizarea de fir și rulările observate sunt stare de proces, baza nu."""
+    wire_accounting.reset_for_tests()
+    with event_service._runs_observed_lock:
+        event_service._runs_observed.clear()
+    measurement_run.reset_for_tests()
 
 
 def _two_runs(client, agent_id):
@@ -259,21 +269,36 @@ def test_a_run_from_before_this_process_gets_no_measured_numerator(
     assert client.post(f"/api/runs/{PROBA}").status_code == 200
     assert _post_file_event(client, registered_agent_id, "evt-a", 1000).status_code == 200
 
-    # Repornire simulată: contabilizarea de fir și mulțimea rulărilor observate
-    # sunt stare de proces, depozitul nu.
-    import app.services.event_service as event_service
-    import app.services.wire_accounting as wire_accounting
-
     events_before = event_store.all_events(PROBA)
-    wire_accounting.reset_for_tests()
-    with event_service._runs_observed_lock:
-        event_service._runs_observed.clear()
-    measurement_run.reset_for_tests()
+    _restart_server()
 
     metrics = _disclosure(client, run_id=PROBA)
 
     assert len(events_before) == 1, "Depozitul trebuia sa supravietuiasca."
     assert metrics["run"]["events_in_scope"] == 1
+    assert metrics["measured"]["applies_to_numerator"] is False
+    assert metrics["progressive"]["numerator_source"] == "estimated"
+
+
+def test_one_retransmission_after_a_restart_does_not_measure_the_old_run(
+    client, registered_agent_id
+):
+    """
+    Agentul retrimite din coadă un eveniment din rularea veche. Procesul nou a
+    numărat doar octeții lui, deci publicați ca măsurătoare ar ține loc de toată
+    rularea.
+    """
+    assert client.post(f"/api/runs/{PROBA}").status_code == 200
+    for name in ("evt-a", "evt-b", "evt-c"):
+        assert _post_file_event(client, registered_agent_id, name, 1000).status_code == 200
+
+    _restart_server()
+    assert _post_file_event(client, registered_agent_id, "evt-a", 1000).status_code == 200
+
+    metrics = _disclosure(client, run_id=PROBA)
+
+    assert metrics["run"]["events_in_scope"] == 3
+    assert metrics["measured"]["by_channel"]["events"]["messages"] == 1
     assert metrics["measured"]["applies_to_numerator"] is False
     assert metrics["progressive"]["numerator_source"] == "estimated"
 

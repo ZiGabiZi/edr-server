@@ -228,12 +228,7 @@ def compute_disclosure_metrics(
     # Rigla se alege o singură dată, înaintea numitorului, din același test ca
     # numărătorul de mai jos. Două decizii separate s-ar putea despărți — exact
     # cum s-au despărțit numărătorul și numitorul între 0465c4b și c3f6c6d.
-    #
-    # Zero măsurat nu e o măsurătoare nici la dovezi: lângă răspunsuri păstrate în
-    # bază, înseamnă că ele au venit fără încarnare, deci pe fir n-au fost atribuite.
-    numerator_is_measured = bool(measured_channel_bytes) and (
-        measured_evidence_bytes > 0 or stored_evidence_bytes == 0
-    )
+    numerator_is_measured = bool(measured_channel_bytes)
     wire_envelopes = measured_envelope_bytes or {}
 
     hashed: List[Dict[str, Any]] = []

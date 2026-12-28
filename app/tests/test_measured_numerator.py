@@ -29,6 +29,7 @@ import json
 
 import pytest
 
+from app.routes.metrics import MEASUREMENT_EMPTY, MEASUREMENT_PARTIAL
 from app.services import auth_service, wire_accounting
 from app.services.disclosure_metrics import compute_disclosure_metrics
 from app.wire_middleware import WIRE_INSTANCE_HEADER
@@ -135,13 +136,12 @@ class TestTheEvidenceIsPartOfTheNumerator:
         assert progressive["evidence_bytes"] == 300
         assert progressive["measured_bytes"] is None
 
-    @pytest.mark.parametrize("events, evidence", [(5_000, 0), (0, 700)])
-    def test_a_channel_with_zero_bytes_is_not_a_measurement(self, events, evidence):
-        """Celălalt canal singur ar publica o parte drept întreg."""
+    def test_the_evidence_alone_is_not_a_measurement(self):
+        """Ar publica o parte drept întreg."""
         progressive = compute_disclosure_metrics(
             [_event()],
-            measured_channel_bytes=events,
-            measured_evidence_bytes=evidence,
+            measured_channel_bytes=0,
+            measured_evidence_bytes=700,
             stored_evidence_bytes=300,
         )["progressive"]
 
@@ -311,3 +311,11 @@ class TestThroughTheRoute:
 
         assert body["progressive"]["numerator_source"] == "estimated"
         assert body["progressive"]["total_bytes"] > 0
+        assert body["measured"]["applies_to_numerator"] is False
+        assert body["measured"]["attribution"] == MEASUREMENT_PARTIAL
+
+    def test_a_run_without_events_has_no_measured_numerator(self, client):
+        measured = client.get("/api/metrics/disclosure").json()["measured"]
+
+        assert measured["applies_to_numerator"] is False
+        assert measured["attribution"] == MEASUREMENT_EMPTY

@@ -24,7 +24,7 @@ import re
 from typing import cast
 
 import pytest
-from starlette.datastructures import Headers
+from starlette.datastructures import URL, Headers
 from starlette.requests import Request
 
 from app.services import auth_service, wire_accounting
@@ -375,6 +375,7 @@ class _FakeRequest:
     def __init__(self, method: str = "POST", headers: dict | None = None) -> None:
         self.method = method
         self.headers = Headers(headers or {})
+        self.url = URL("http://server/")
 
 
 def _fake_request(method: str = "POST", headers: dict | None = None) -> Request:
