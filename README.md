@@ -25,7 +25,7 @@ Lucrare de licență.
 | Treaptă | Ce primește serverul | Ce poate decide | Stadiu |
 |---|---|---|---|
 | T0 | amprenta SHA-256 și metadatele, niciun octet de conținut | reputația amprentei, memoria parcului, un verdict deja obținut | implementată și măsurată pe parc |
-| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | implementată și probată cap la cap pe un singur calculator; nemăsurată încă pe parc |
+| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | implementată și probată cap la cap, local și pe laborator; nemăsurată încă pe parc |
 | T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | scoasă din scara implicită: la [testul offline](measurements/putere-1-rezultate.md) a costat mai mult decât a economisit |
 | T3 | fișierul întreg, cu amprenta recalculată de server | verdictul complet | proiectată; e scrisă doar judecata fișierului întreg, aceeași ca a oracolului |
 
@@ -586,7 +586,7 @@ nume. Numărătorul măsurat descrie procesul curent, așa că metrica se citeș
 
 ### Testele
 
-1894 de teste, dintre care unul se sare, după sistemul de operare:
+1916 teste, dintre care unul se sare, după sistemul de operare:
 
 ```bash
 .venv/bin/python -m pytest app/tests -q
@@ -678,11 +678,17 @@ depindă de faptul că sursa de amenințări conține chiar mostrele corpusului.
 **Fiecare problemă devine întâi un issue**, care numește lanțul de eșec, nu
 simptomul. Urma scrisă a problemelor găsite face parte din valoarea lucrării.
 
-**Canalul T1 e probat cap la cap, local.** Serverul și agenții reali au rulat pe
-același calculator, fiecare în procesul lui, cu fișiere inofensive: verdict, confirmare
-și închiderea sosirilor următoare, un agent care trimite o dovadă falsă, depozitul de
-reputație căzut și revenit, opriri în mijlocul calculului și agenți care nu răspund,
-aceștia cu termene scurtate. Nu acoperă serverul pe Linux și rețeaua reală.
+**Canalul T1 e probat cap la cap, local și pe laborator.** Întâi, serverul și agenții
+reali au rulat pe același calculator, fiecare în procesul lui, cu fișiere inofensive:
+verdict, confirmare și închiderea sosirilor următoare, un agent care trimite o dovadă
+falsă, depozitul de reputație căzut și revenit, opriri în mijlocul calculului și agenți
+care nu răspund, aceștia cu termene scurtate.
+
+Apoi, cu serverul ca serviciu pe Linux și două endpoint-uri Windows, cu termenele la
+durata lor: o cerere expirată și una a unui agent oprit, preluate de celălalt, rețeaua
+tăiată, serviciul repornit cu o cerere deschisă și octeții dovezilor, egali în metrică
+și în bază. Amândouă sunt probe funcționale, fără mostre reale. Cât costă T1 pe tot
+parcul rămâne de măsurat.
 
 **Verificare end-to-end pe laborator.** Serverul rulează ca serviciu systemd pe
 un VM, iar agentul pe cinci endpoint-uri Windows clonate, fiecare cu identitate
