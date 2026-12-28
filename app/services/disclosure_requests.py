@@ -34,6 +34,8 @@ logger = logging.getLogger(__name__)
 
 MAX_SENT_PER_AGENT = 8
 EXPIRES_AFTER = timedelta(seconds=30 * HEARTBEAT_INTERVAL_SECONDS)
+# Cât ține minte agentul fișierul din spatele unui eveniment (PROTOCOL.md §6.2).
+REPORT_VALID_FOR = timedelta(days=7)
 
 # Singura treaptă pe care o cere contractul v13.
 _TIER = "T1"
@@ -170,7 +172,7 @@ def requests_to_send(
     termenul.
     """
     sent = _sent_requests(connection, agent_id, now)
-    waiting = _first_waiting(connection, agent_id, len(sent))
+    waiting = _first_waiting(connection, agent_id, len(sent), now)
     connection.executemany(
         "UPDATE disclosure_requests SET first_sent_at = ? WHERE request_id = ?",
         [(stamp(now), request.request_id) for request in waiting],
@@ -183,7 +185,7 @@ def leaving_next(
 ) -> List[Request]:
     """Cererile pe care agentul le-ar primi prima oară la heartbeat-ul următor."""
     sent = _sent_requests(connection, agent_id, now)
-    return _first_waiting(connection, agent_id, len(sent))
+    return _first_waiting(connection, agent_id, len(sent), now)
 
 
 def request_answered_by(
@@ -290,26 +292,13 @@ def open_requests_of(
 
 
 def waiting_on_old_reports(
-    connection: sqlite3.Connection, oldest_valid: datetime
+    connection: sqlite3.Connection, now: datetime
 ) -> List[Request]:
-    """
-    Cererile netrimise a căror raportare e de la `oldest_valid` sau de dinainte.
-
-    O cerere netrimisă numește mereu ultima raportare a agentului, cea din
-    content_reports.
-    """
+    """Cererile netrimise a căror raportare a devenit prea veche."""
     return _open_requests(
         connection,
-        """
-        first_sent_at IS NULL AND EXISTS (
-            SELECT 1 FROM content_reports AS report
-            WHERE report.sha256 = disclosure_requests.sha256
-              AND report.extension_class = disclosure_requests.extension_class
-              AND report.agent_id = disclosure_requests.agent_id
-              AND report.reported_at <= ?
-        )
-        """,
-        (stamp(oldest_valid),),
+        f"first_sent_at IS NULL AND {_REPORT_TOO_OLD}",
+        (stamp(now - REPORT_VALID_FOR),),
     )
 
 
@@ -332,6 +321,17 @@ _COLUMNS = (
 )
 
 
+# O cerere netrimisă numește mereu ultima raportare a agentului, cea din
+# content_reports.
+_REPORT_TOO_OLD = """EXISTS (
+    SELECT 1 FROM content_reports AS report
+    WHERE report.sha256 = disclosure_requests.sha256
+      AND report.extension_class = disclosure_requests.extension_class
+      AND report.agent_id = disclosure_requests.agent_id
+      AND report.reported_at <= ?
+)"""
+
+
 def _sent_requests(
     connection: sqlite3.Connection, agent_id: str, now: datetime
 ) -> List[Request]:
@@ -344,13 +344,21 @@ def _sent_requests(
 
 
 def _first_waiting(
-    connection: sqlite3.Connection, agent_id: str, sent: int
+    connection: sqlite3.Connection, agent_id: str, sent: int, now: datetime
 ) -> List[Request]:
-    """Cele mai vechi cereri netrimise ale agentului, câte mai au loc."""
+    """
+    Cele mai vechi cereri netrimise ale agentului, câte mai au loc.
+
+    Cele cu raportarea prea veche se sar și aici, deși le închide verificarea de la
+    heartbeat: ea poate eșua, iar între două heartbeat-uri încă nu a rulat.
+    """
     # LIMIT negativ înseamnă în SQLite „fără limită".
     room = max(0, MAX_SENT_PER_AGENT - sent)
     return _open_requests(
-        connection, "agent_id = ? AND first_sent_at IS NULL", (agent_id,), limit=room
+        connection,
+        f"agent_id = ? AND first_sent_at IS NULL AND NOT {_REPORT_TOO_OLD}",
+        (agent_id, stamp(now - REPORT_VALID_FOR)),
+        limit=room,
     )
 
 

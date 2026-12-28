@@ -19,7 +19,7 @@ funcțiile primesc conexiunea din event_store.transaction().
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Callable, List, Optional, Tuple
 
 import app.services.disclosure_requests as ledger
@@ -32,9 +32,6 @@ REQUESTED = "cerut_T1"
 CLOSED = "inchis"
 UNDECIDED_TECHNICAL = "nedecis_tehnic"
 UNDECIDED_BY_POLICY = "nedecis_sub_politica"
-
-# Cât ține minte agentul fișierul din spatele unui eveniment (PROTOCOL.md §6.2).
-REPORT_VALID_FOR = timedelta(days=7)
 
 # Spune despre un agent dacă e oprit. Vine din afară: registrul agenților trăiește
 # în memorie, nu în bază.
@@ -169,7 +166,7 @@ def review_requests(
     cereri. Un agent care se întoarce după o noapte trebuie văzut întâi ca oprit;
     altfel cererile lui ar părea expirate, iar el n-ar mai fi întrebat.
     """
-    for request in ledger.waiting_on_old_reports(connection, now - REPORT_VALID_FOR):
+    for request in ledger.waiting_on_old_reports(connection, now):
         fail_request(
             connection, request, ledger.REPORT_TOO_OLD, is_offline, run_id, now
         )
@@ -262,7 +259,7 @@ def _next_report(
         WHERE sha256 = ? AND extension_class = ? AND reported_at > ?
         ORDER BY reported_at DESC, agent_id
         """,
-        (*_key(content), stamp(now - REPORT_VALID_FOR)),
+        (*_key(content), stamp(now - ledger.REPORT_VALID_FOR)),
     )
     # sorted e stabil, deci în fiecare grup rămâne ordinea recenței.
     reports = sorted(

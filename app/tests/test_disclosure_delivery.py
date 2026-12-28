@@ -27,6 +27,7 @@ from app.services.disclosure_delivery import NO_ACTION, REQUEST_PENDING
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "wire-contract.json"
 MINUTE = timedelta(minutes=1)
 NIGHT = timedelta(hours=10)
+WEEK = timedelta(days=7)
 
 
 def _sha(name):
@@ -282,10 +283,31 @@ def test_a_stopped_agent_does_not_keep_the_file(park):
 
 def test_a_file_reported_seven_days_ago_is_not_requested(park):
     _report(park)
-    _time_passes(timedelta(days=7))
+    _time_passes(WEEK)
 
     assert _requested(park) == []
     assert _outcomes() == [("agent-1", ledger.REPORT_TOO_OLD)]
+
+
+def test_an_old_request_does_not_leave_even_if_the_review_fails(park, monkeypatch):
+    """Nici nu ține locul celor noi: aici cele vechi ar umple tot plafonul."""
+
+    def fail(*arguments):
+        raise RuntimeError("oprit")
+
+    for n in range(9):
+        _report(park, f"vechi-{n}")
+    _time_passes(WEEK)
+    event_id = _report(park, "nou")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(content_state, "review_requests", fail)
+        (request,) = _requested(park)
+
+    assert request["client_event_id"] == event_id
+    assert _sent().count(True) == 1
+    assert _requested(park) == [request]
+    assert _outcomes() == [("agent-1", ledger.REPORT_TOO_OLD)] * 9
 
 
 # ── Când pornește termenul ───────────────────────────────────────────────────
@@ -371,6 +393,19 @@ def test_an_answer_hurries_while_other_requests_wait(park):
     assert _answer(park, requests[0]) == REQUEST_PENDING
     _requested(park)
     assert _answer(park, requests[1]) == NO_ACTION
+
+
+def test_a_request_that_became_too_old_does_not_hurry(park):
+    """Heartbeat-ul următor ar închide-o, nu ar aduce-o."""
+    for n in range(9):
+        _report(park, f"fisier-{n}")
+    _time_passes(WEEK - MINUTE)
+    requests = _requested(park)
+
+    _time_passes(MINUTE)
+
+    assert _answer(park, requests[0]) == NO_ACTION
+    assert _requested(park) == requests[1:]
 
 
 # ── Ce nu strică ─────────────────────────────────────────────────────────────
