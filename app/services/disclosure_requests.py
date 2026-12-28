@@ -131,6 +131,33 @@ def open_request(
     return request if cursor.rowcount == 1 else None
 
 
+def name_latest_event(
+    connection: sqlite3.Connection,
+    content: Content,
+    agent_id: str,
+    client_event_id: str,
+) -> None:
+    """
+    Trece cererea care încă așteaptă la agent pe ultima lui raportare.
+
+    Agentul uită evenimentele vechi, iar fișierul e mai probabil la calea nouă.
+    Cererea își păstrează rândul.
+    """
+    connection.execute(
+        """
+        UPDATE disclosure_requests SET client_event_id = ?
+        WHERE sha256 = ? AND extension_class = ? AND agent_id = ?
+          AND closed_at IS NULL AND first_sent_at IS NULL
+        """,
+        (
+            client_event_id,
+            bytes.fromhex(content.sha256),
+            content.extension_class,
+            agent_id,
+        ),
+    )
+
+
 def requests_to_send(
     connection: sqlite3.Connection, agent_id: str, now: datetime
 ) -> List[Request]:
@@ -267,22 +294,21 @@ def waiting_on_old_reports(
     """
     Cererile netrimise a căror raportare e de la `oldest_valid` sau de dinainte.
 
-    content_reports ține doar ultima raportare a agentului, iar cererea poate numi
-    una mai veche. De aceea contează și vârsta cererii, deschisă după raportarea ei.
+    O cerere netrimisă numește mereu ultima raportare a agentului, cea din
+    content_reports.
     """
-    limit = stamp(oldest_valid)
     return _open_requests(
         connection,
         """
-        first_sent_at IS NULL AND (opened_at <= ? OR EXISTS (
+        first_sent_at IS NULL AND EXISTS (
             SELECT 1 FROM content_reports AS report
             WHERE report.sha256 = disclosure_requests.sha256
               AND report.extension_class = disclosure_requests.extension_class
               AND report.agent_id = disclosure_requests.agent_id
               AND report.reported_at <= ?
-        ))
+        )
         """,
-        (limit, limit),
+        (stamp(oldest_valid),),
     )
 
 

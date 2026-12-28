@@ -145,6 +145,7 @@ def test_a_file_the_band_closed_is_only_remembered(park):
 
 def test_the_others_wait_for_the_request_in_flight(park):
     first = park.reported("agent-1")
+    park.heartbeat("agent-1")
     park.reported("agent-2")
     park.reported("agent-1")
 
@@ -411,7 +412,6 @@ def test_a_newer_report_of_another_agent_is_used_instead(park):
 
 
 def test_a_newer_report_of_the_same_agent_is_used_instead(park):
-    """Evenimentul vechi nu mai e printre raportări, dar cererea încă îl numește."""
     park.reported("agent-1")
     park.now = NOW + WEEK - MINUTE
     second = park.reported("agent-1")
@@ -420,6 +420,21 @@ def test_a_newer_report_of_the_same_agent_is_used_instead(park):
     (request,) = park.heartbeat("agent-1")
 
     assert request.client_event_id == second
+
+
+def test_a_request_opened_late_for_an_old_report_follows_the_new_one(park):
+    """Cererea e de acum câteva secunde, dar evenimentul din ea are 7 zile."""
+    park.seen("agent-1")
+    park.now = NOW + WEEK - 20 * SECOND
+    park.reported("agent-2")
+    (request,) = park.heartbeat("agent-2")
+    park.fails(request)
+    newest = park.reported("agent-1")
+
+    park.now = NOW + WEEK + SECOND
+    (request,) = park.heartbeat("agent-1")
+
+    assert request.client_event_id == newest
 
 
 def test_only_its_own_report_can_make_a_request_old(park):
@@ -440,13 +455,42 @@ def test_only_its_own_report_can_make_a_request_old(park):
 
 def test_a_new_report_does_not_move_a_waiting_request(park):
     """Altfel, un fișier salvat des și-ar pierde mereu rândul."""
+    other = Content(hashlib.sha256(b"b").hexdigest(), "pe")
+    park.reported("agent-1")
+    park.reported("agent-1", other)
+    newest = park.reported("agent-1")
+
+    sent = park.heartbeat("agent-1")
+
+    assert [request.content for request in sent] == [FILE, other]
+    assert sent[0].client_event_id == newest
+    assert park.outcomes() == []
+
+
+def test_a_report_changes_only_its_own_waiting_request(park):
+    event_id = park.reported("agent-1")
+
+    park.seen("agent-2")
+    park.seen("agent-1", Content(FILE.sha256, "script"))
+    park.seen("agent-1", Content(hashlib.sha256(b"b").hexdigest(), "pe"))
+
+    assert park.asked() == ("agent-1", event_id)
+
+
+def test_a_report_does_not_change_requests_already_sent(park):
+    """Agentul răspunde la cererea pe care o are, iar cele încheiate sunt istorie."""
     first = park.reported("agent-1")
+    (request,) = park.heartbeat("agent-1")
+    second = park.reported("agent-1")
+    assert park.asked() == ("agent-1", first)
+
+    park.fails(request)
+    park.heartbeat("agent-1")
     park.reported("agent-1")
 
-    park.review()
-
-    assert park.asked() == ("agent-1", first)
-    assert park.outcomes() == []
+    assert park.asked() == ("agent-1", second)
+    ((closed, _),) = park._run(ledger.closed_requests, FILE)
+    assert closed == request
 
 
 def test_a_request_already_sent_is_left_to_the_agent(park):
@@ -473,6 +517,19 @@ def test_an_agent_whose_report_grew_old_was_not_asked(park):
     second = park.reported("agent-2")
 
     assert park.asked() == ("agent-2", second)
+
+
+def test_a_report_does_not_change_a_request_closed_before_it_left(park):
+    first = park.reported("agent-1")
+    park.offline.add("agent-1")
+    park.reported("agent-2")
+    park.review()
+    assert park.outcomes() == [("agent-1", AGENT_OFFLINE)]
+
+    park.reported("agent-1")
+
+    ((closed, _),) = park._run(ledger.closed_requests, FILE)
+    assert closed.client_event_id == first
 
 
 def test_a_waiting_request_names_the_latest_report(park):

@@ -73,6 +73,7 @@ def record_report(
         """,
         (*_key(content), agent_id, client_event_id, stamp(now)),
     )
+    ledger.name_latest_event(connection, content, agent_id, client_event_id)
 
 
 def state_of(connection: sqlite3.Connection, content: Content) -> Optional[str]:
