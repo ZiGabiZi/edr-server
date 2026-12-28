@@ -57,9 +57,13 @@ AGENT_OUTCOMES = frozenset({
 INVALID_ANSWER = "invalid_answer"
 EXPIRED = "expired"
 AGENT_OFFLINE = "agent_offline"
+REPORT_TOO_OLD = "report_too_old"
+
+# Cererea s-a încheiat fără ca agentul să fi avut ocazia să răspundă.
+NEVER_ASKED = frozenset({AGENT_OFFLINE, REPORT_TOO_OLD})
 
 _ANSWERED = AGENT_OUTCOMES | {INVALID_ANSWER}
-_OUTCOMES = _ANSWERED | {EXPIRED, AGENT_OFFLINE}
+_OUTCOMES = _ANSWERED | NEVER_ASKED | {EXPIRED}
 
 
 @dataclass(frozen=True)
@@ -254,6 +258,31 @@ def open_requests_of(
         _open_requests(
             connection, "agent_id = ? AND first_sent_at IS NULL", (agent_id,)
         ),
+    )
+
+
+def waiting_on_old_reports(
+    connection: sqlite3.Connection, oldest_valid: datetime
+) -> List[Request]:
+    """
+    Cererile netrimise a căror raportare e de la `oldest_valid` sau de dinainte.
+
+    content_reports ține doar ultima raportare a agentului, iar cererea poate numi
+    una mai veche. De aceea contează și vârsta cererii, deschisă după raportarea ei.
+    """
+    limit = stamp(oldest_valid)
+    return _open_requests(
+        connection,
+        """
+        first_sent_at IS NULL AND (opened_at <= ? OR EXISTS (
+            SELECT 1 FROM content_reports AS report
+            WHERE report.sha256 = disclosure_requests.sha256
+              AND report.extension_class = disclosure_requests.extension_class
+              AND report.agent_id = disclosure_requests.agent_id
+              AND report.reported_at <= ?
+        ))
+        """,
+        (limit, limit),
     )
 
 

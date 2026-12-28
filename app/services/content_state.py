@@ -147,12 +147,18 @@ def review_requests(
     connection: sqlite3.Connection, is_offline: IsOffline, run_id: str, now: datetime
 ) -> None:
     """
-    Trece la alt agent cererile celor opriți și pe cele expirate.
+    Trece la alt agent cererile celor opriți, pe cele expirate și pe cele care au
+    așteptat până când raportarea lor a devenit prea veche.
 
-    Se cheamă la fiecare heartbeat, înainte ca el să fie notat. Un agent care se
-    întoarce după o noapte trebuie văzut întâi ca oprit; altfel cererile lui ar
-    părea expirate, iar el n-ar mai fi întrebat.
+    Se cheamă la fiecare heartbeat, înainte ca el să fie notat și înainte să plece
+    cereri. Un agent care se întoarce după o noapte trebuie văzut întâi ca oprit;
+    altfel cererile lui ar părea expirate, iar el n-ar mai fi întrebat.
     """
+    for request in ledger.waiting_on_old_reports(connection, now - REPORT_VALID_FOR):
+        fail_request(
+            connection, request, ledger.REPORT_TOO_OLD, is_offline, run_id, now
+        )
+
     for agent_id in filter(is_offline, ledger.agents_with_open_requests(connection)):
         sent, waiting = ledger.open_requests_of(connection, agent_id)
 
@@ -213,11 +219,11 @@ def _set_state(
 def _asked(
     connection: sqlite3.Connection, content: Content
 ) -> List[Tuple[Request, str]]:
-    """Cererile încheiate de agent sau de termen. Un agent oprit n-a fost întrebat."""
+    """Cererile încheiate de agent sau de termen, deci cele la care putea răspunde."""
     return [
         (request, outcome)
         for request, outcome in ledger.closed_requests(connection, content)
-        if outcome != ledger.AGENT_OFFLINE
+        if outcome not in ledger.NEVER_ASKED
     ]
 
 

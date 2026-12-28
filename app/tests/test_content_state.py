@@ -23,7 +23,12 @@ from app.services.content_state import (
     UNDECIDED_BY_POLICY,
     UNDECIDED_TECHNICAL,
 )
-from app.services.disclosure_requests import AGENT_OFFLINE, EXPIRED, Content
+from app.services.disclosure_requests import (
+    AGENT_OFFLINE,
+    EXPIRED,
+    MAX_SENT_PER_AGENT,
+    Content,
+)
 from app.services.event_store import EventStoreError
 
 
@@ -357,6 +362,117 @@ def test_the_wait_ends_seven_days_after_the_report(park):
     park.review()
     assert park.asked() is None
     assert park.state() == UNDECIDED_TECHNICAL
+
+
+# ── Cereri care așteaptă loc la un agent pornit ──────────────────────────────
+
+
+@pytest.mark.parametrize(("age", "leaves"), [(WEEK - SECOND, True), (WEEK, False)])
+def test_a_request_does_not_leave_seven_days_after_the_report(park, age, leaves):
+    reported_at = park.now
+    event_id = park.reported("agent-1")
+
+    park.now = reported_at + age
+    sent = [request.client_event_id for request in park.heartbeat("agent-1")]
+
+    assert sent == ([event_id] if leaves else [])
+    assert park.state() == (REQUESTED if leaves else UNDECIDED_TECHNICAL)
+    assert park.outcomes() == ([] if leaves else [("agent-1", "report_too_old")])
+
+
+def test_a_place_freed_after_seven_days_is_not_given_to_an_old_report(park):
+    files = [
+        Content(hashlib.sha256(b"%d" % n).hexdigest(), "pe")
+        for n in range(MAX_SENT_PER_AGENT + 1)
+    ]
+    for file in files:
+        park.reported("agent-1", file)
+    park.offline.add("agent-1")
+    park.now = NOW + WEEK - MINUTE
+    sent = park.heartbeat("agent-1")
+    assert [request.content for request in sent] == files[:-1]
+
+    park.now = NOW + WEEK + MINUTE
+    park.fails(sent[0])
+
+    assert park.heartbeat("agent-1") == sent[1:]
+    assert park.outcomes(files[-1]) == [("agent-1", "report_too_old")]
+
+
+def test_a_newer_report_of_another_agent_is_used_instead(park):
+    park.reported("agent-1")
+    park.now = NOW + WEEK - MINUTE
+    second = park.reported("agent-2")
+
+    park.now = NOW + WEEK
+    park.review()
+
+    assert park.asked() == ("agent-2", second)
+
+
+def test_a_newer_report_of_the_same_agent_is_used_instead(park):
+    """Evenimentul vechi nu mai e printre raportări, dar cererea încă îl numește."""
+    park.reported("agent-1")
+    park.now = NOW + WEEK - MINUTE
+    second = park.reported("agent-1")
+
+    park.now = NOW + WEEK + SECOND
+    (request,) = park.heartbeat("agent-1")
+
+    assert request.client_event_id == second
+
+
+def test_only_its_own_report_can_make_a_request_old(park):
+    """Raportări vechi ale altui fișier, ale altei clase și ale altui agent."""
+    other_file = Content(hashlib.sha256(b"b").hexdigest(), FILE.extension_class)
+    park.seen("agent-1", other_file)
+    park.seen("agent-1", Content(FILE.sha256, "script"))
+    park.seen("agent-2")
+    park.now = NOW + WEEK - MINUTE
+    event_id = park.reported("agent-1")
+
+    park.now = NOW + WEEK + MINUTE
+    park.review()
+
+    assert park.asked() == ("agent-1", event_id)
+    assert park.outcomes() == []
+
+
+def test_a_new_report_does_not_move_a_waiting_request(park):
+    """Altfel, un fișier salvat des și-ar pierde mereu rândul."""
+    first = park.reported("agent-1")
+    park.reported("agent-1")
+
+    park.review()
+
+    assert park.asked() == ("agent-1", first)
+    assert park.outcomes() == []
+
+
+def test_a_request_already_sent_is_left_to_the_agent(park):
+    park.reported("agent-1")
+    park.now = NOW + WEEK - SECOND
+    sent = park.heartbeat("agent-1")
+
+    park.now = NOW + WEEK + MINUTE
+
+    assert park.heartbeat("agent-1") == sent != []
+
+
+def test_an_agent_whose_report_grew_old_was_not_asked(park):
+    """Alt agent a refuzat, dar acesta n-a apucat să răspundă: raportarea nouă contează."""
+    park.reported("agent-1")
+    (request,) = park.heartbeat("agent-1")
+    park.seen("agent-2")
+    park.fails(request, "refused_policy")
+    park.now = NOW + WEEK + MINUTE
+    park.review()
+    assert park.outcomes()[-1] == ("agent-2", "report_too_old")
+    assert park.state() == UNDECIDED_BY_POLICY
+
+    second = park.reported("agent-2")
+
+    assert park.asked() == ("agent-2", second)
 
 
 def test_a_waiting_request_names_the_latest_report(park):
